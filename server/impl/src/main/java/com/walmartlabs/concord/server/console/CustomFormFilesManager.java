@@ -40,6 +40,7 @@ import com.walmartlabs.concord.server.sdk.ProcessKey;
 
 import javax.inject.Inject;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -171,12 +172,12 @@ public class CustomFormFilesManager {
             identities.add(sourceIdentity("ordered-source", List.of(
                     Integer.toString(i),
                     sourceIdentity(s.type() + (s.main() ? ":main" : ":import"), List.of(
-                            optional(s.url()),
+                            normalizeRepositoryUrl(s.url()),
                             optional(s.revision()).toLowerCase(Locale.ROOT),
                             optional(s.digest()),
-                            optional(s.path()),
-                            optional(s.dest()),
-                            excludes(s.exclude()))))));
+                            normalizePath(s.path()),
+                            normalizePath(s.dest()),
+                            normalizeExcludes(s.exclude()))))));
         }
         return String.join("", identities);
     }
@@ -207,8 +208,8 @@ public class CustomFormFilesManager {
     }
 
     private void exportGitImport(ProcessKey processKey, CustomFormsState.Source source, Path destination) {
-        String path = optional(source.path());
-        String dest = optional(source.dest());
+        String path = normalizePath(source.path());
+        String dest = normalizePath(source.dest());
         Secret secret = resolveSecret(processKey, source.secret());
         repositoryManager.withLock(source.url(), () -> {
             Repository repository = repositoryManager.fetch(source.url(), null, source.revision(),
@@ -239,8 +240,8 @@ public class CustomFormFilesManager {
         if (entry == null) {
             throw new CustomFormSourceUnavailableException("The process' repository no longer exists");
         }
-        if (!optional(entry.getUrl()).equals(optional(source.url()))
-                || !optional(entry.getPath()).equals(optional(source.path()))) {
+        if (!normalizeRepositoryUrl(entry.getUrl()).equals(normalizeRepositoryUrl(source.url()))
+                || !normalizePath(entry.getPath()).equals(normalizePath(source.path()))) {
             throw new CustomFormSourceUnavailableException("The process' repository '" + source.url()
                     + "' is no longer configured the way the process was started");
         }
@@ -340,10 +341,49 @@ public class CustomFormFilesManager {
         return value == null ? "" : value;
     }
 
-    private static String excludes(List<String> excludes) {
-        return excludes.stream()
+    private static String normalizeRepositoryUrl(String value) {
+        String result = optional(value).trim();
+        URI uri = URI.create(result);
+        if (uri.getScheme() != null && uri.getHost() != null) {
+            String scheme = uri.getScheme().toLowerCase(Locale.ROOT);
+            String host = uri.getHost().toLowerCase(Locale.ROOT);
+            int port = uri.getPort();
+            if (("http".equals(scheme) && port == 80)
+                    || ("https".equals(scheme) && port == 443)) {
+                port = -1;
+            }
+            String portPart = port < 0 ? "" : ":" + port;
+            result = scheme + "://" + host + portPart + optional(uri.getRawPath());
+        }
+        while (result.endsWith("/")) {
+            result = result.substring(0, result.length() - 1);
+        }
+        if (result.endsWith(".git")) {
+            result = result.substring(0, result.length() - 4);
+        }
+        return result;
+    }
+
+    private static String normalizePath(String value) {
+        String result = optional(value).trim().replace('\\', '/');
+        if (result.isEmpty()) {
+            return "";
+        }
+        return Path.of(result).normalize().toString().replace('\\', '/');
+    }
+
+    private static String normalizeExcludes(List<String> excludes) {
+        return normalizeExcludeList(excludes).stream()
                 .map(CustomFormFilesManager::part)
                 .collect(Collectors.joining());
+    }
+
+    private static List<String> normalizeExcludeList(List<String> excludes) {
+        return excludes.stream()
+                .map(CustomFormFilesManager::normalizePath)
+                .distinct()
+                .sorted()
+                .toList();
     }
 
     private static String emptyToNull(String value) {

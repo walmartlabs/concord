@@ -251,12 +251,17 @@ class CustomFormFilesManagerTest {
         var b = gitImport("https://example.test/b.git", "bbb", "", List.of());
         var aMoved = gitImport("https://example.test/a.git", "aab", "", List.of());
         var aElsewhere = gitImport("https://example.test/a.git", "aaa", "sub", List.of());
+        // same URL spelled differently shares the entry
+        var aNormalized = gitImport("HTTPS://Example.test:443/a.git/", "aaa", "", List.of());
 
         int n = 0;
         for (var sources : List.of(List.of(a, b), List.of(b, a), List.of(aMoved, b), List.of(aElsewhere, b))) {
             assertTrue(load(manager(1024L * 1024), process(state(sources.toArray(
                     CustomFormsState.Source[]::new))), "custom-form", "k" + n++));
         }
+        verify(repository, times(8)).export(any(Path.class), any());
+
+        assertTrue(load(manager(1024L * 1024), process(state(aNormalized, b)), "custom-form", "same"));
         verify(repository, times(8)).export(any(Path.class), any());
     }
 
