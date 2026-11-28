@@ -204,4 +204,29 @@ public class CustomFormsIT {
                         "const image = document.getElementById('organizationLogo'); " +
                                 "return image.complete && image.naturalWidth > 0;"));
     }
+
+    @Test
+    public void testFormFilesOrganizationTab() throws Exception {
+        ApiClient client = serverRule.getClient();
+        String orgName = "org_" + ITUtils.randomString();
+        new OrganizationsApi(client).createOrUpdateOrg(new OrganizationEntry().name(orgName));
+
+        consoleRule.login(Concord.ADMIN_API_KEY);
+        consoleRule.navigateToRelative("/#/org/" + orgName + "/project");
+        consoleRule.waitForLoad();
+
+        consoleRule.waitFor(By.linkText("Form Files")).click();
+        consoleRule.waitFor(By.linkText("New File")).click();
+        consoleRule.waitFor(By.xpath("//button[normalize-space()='Upload']"));
+        consoleRule.waitFor(By.linkText("Cancel")).click();
+        consoleRule.waitFor(By.linkText("New File"));
+        assertTrue(consoleRule.waitFor(By.linkText("Form Files")).findElement(By.xpath(".."))
+                .getAttribute("class").contains("active"));
+        assertNotNull(consoleRule.waitFor(By.linkText("Projects")));
+
+        consoleRule.navigateToRelative("/#/org/" + orgName + "/formfiles/files");
+        consoleRule.waitFor(By.linkText("New File"));
+        new WebDriverWait(consoleRule.getDriver(), Duration.ofSeconds(10)).until(driver ->
+                driver.getCurrentUrl().endsWith("/formfiles"));
+    }
 }

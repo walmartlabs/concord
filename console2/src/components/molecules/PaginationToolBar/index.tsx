@@ -70,18 +70,21 @@ class PaginationToolBar extends React.PureComponent<Props> {
                     <Button
                         basic={true}
                         icon="angle double left"
+                        aria-label="First page"
                         disabled={this.props.disableFirst}
                         onClick={() => this.props.handleFirst()}
                     />
                     <Button
                         basic={true}
                         icon="angle left"
+                        aria-label="Previous page"
                         disabled={this.props.disablePrevious}
                         onClick={() => this.props.handlePrev()}
                     />
                     <Button
                         basic={true}
                         icon="angle right"
+                        aria-label="Next page"
                         disabled={this.props.disableNext}
                         onClick={() => this.props.handleNext()}
                     />

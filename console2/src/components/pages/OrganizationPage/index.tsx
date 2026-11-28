@@ -44,6 +44,8 @@ const pathToTab = (s: string): TabLink => {
         return 'team';
     } else if (s.endsWith('/jsonstore')) {
         return 'jsonstore';
+    } else if (s.endsWith('/formfiles')) {
+        return 'formfiles';
     } else if (s.endsWith('/settings')) {
         return 'settings';
     } else if (s.endsWith('/audit')) {
