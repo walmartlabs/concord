@@ -23,8 +23,11 @@ package com.walmartlabs.concord.server.console;
 import com.walmartlabs.concord.common.ZipService;
 import com.walmartlabs.concord.dependencymanager.DependencyEntity;
 import com.walmartlabs.concord.dependencymanager.DependencyManager;
+import com.walmartlabs.concord.imports.Import;
+import com.walmartlabs.concord.imports.Imports;
 import com.walmartlabs.concord.repository.Repository;
 import com.walmartlabs.concord.sdk.Constants;
+import com.walmartlabs.concord.sdk.Secret;
 import com.walmartlabs.concord.server.cfg.CustomFormConfiguration;
 import com.walmartlabs.concord.server.org.OrganizationDao;
 import com.walmartlabs.concord.server.org.project.RepositoryDao;
@@ -217,6 +220,34 @@ class CustomFormFilesManagerTest {
     }
 
     @Test
+    void authenticatesGitImportsAndSharesCacheWithoutPasswordMaterial() throws Exception {
+        UUID orgId = UUID.randomUUID();
+        String url = "https://example.test/private.git";
+        Secret secret = mock(Secret.class);
+        CustomFormsState.Source source = secureGitImport(url, "pinned-commit");
+        ProcessKey first = process(state(source));
+        ProcessKey second = process(state(source));
+        when(queueDao.getImports(first)).thenReturn(Imports.of(List.of(importWithSecret(url, "first-password"))));
+        when(queueDao.getImports(second)).thenReturn(Imports.of(List.of(importWithSecret(url, "second-password"))));
+        when(organizationDao.getId("example")).thenReturn(orgId);
+        when(secretManager.getSecret(null, orgId, "git-secret", "first-password", null))
+                .thenReturn(new SecretManager.DecryptedSecret(UUID.randomUUID(), secret));
+        when(secretManager.getSecret(null, orgId, "git-secret", "second-password", null))
+                .thenReturn(new SecretManager.DecryptedSecret(UUID.randomUUID(), secret));
+        Repository repository = repositoryWithForms("custom-form", "authenticated");
+        when(repositoryManager.fetch(eq(url), eq(null), eq("pinned-commit"), eq(null), eq(secret), eq(false)))
+                .thenReturn(repository);
+
+        assertTrue(load(manager(1024L * 1024), first, "custom-form", "first"));
+        assertTrue(load(manager(1024L * 1024), second, "custom-form", "second"));
+
+        assertEquals("authenticated", Files.readString(tempDir.resolve("second/form/custom-form.txt")));
+        verify(secretManager).getSecret(null, orgId, "git-secret", "first-password", null);
+        verify(secretManager, never()).getSecret(null, orgId, "git-secret", "second-password", null);
+        verify(repository, times(1)).export(any(Path.class), any());
+    }
+
+    @Test
     void cacheKeyFollowsSourceOrderRevisionAndDestination() throws Exception {
         Repository repository = repositoryWithForms("custom-form", "content");
         when(repositoryManager.fetch(any(String.class), eq(null), anyString(), any(), any(), eq(false)))
@@ -345,6 +376,19 @@ class CustomFormFilesManagerTest {
     private static CustomFormsState.Source gitImport(String url, String revision, String dest, List<String> exclude) {
         return new CustomFormsState.Source(CustomFormsState.TYPE_GIT, false, url, revision,
                 null, null, dest, exclude, null);
+    }
+
+    private static CustomFormsState.Source secureGitImport(String url, String revision) {
+        return new CustomFormsState.Source(CustomFormsState.TYPE_GIT, false, url, revision,
+                null, null, "", List.of(), new CustomFormsState.SecretRef("example", "git-secret"));
+    }
+
+    private static Import.GitDefinition importWithSecret(String url, String password) {
+        return Import.GitDefinition.builder()
+                .url(url)
+                .version("main")
+                .secret(Import.SecretDefinition.builder().org("example").name("git-secret").password(password).build())
+                .build();
     }
 
     private CustomFormFilesManager manager(long cacheMaxSize) throws Exception {
