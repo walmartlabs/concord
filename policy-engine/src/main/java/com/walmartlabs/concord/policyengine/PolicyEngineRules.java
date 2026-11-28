@@ -63,6 +63,10 @@ public interface PolicyEngineRules extends Serializable {
     @Nullable
     AttachmentsRule attachmentsRule();
 
+    @JsonProperty("formFileStorage")
+    @Nullable
+    FormFileStorageRule formFileStorageRule();
+
     @JsonProperty("container")
     @Nullable
     ContainerRule containerRules();

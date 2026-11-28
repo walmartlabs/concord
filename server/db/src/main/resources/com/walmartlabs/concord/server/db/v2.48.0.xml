@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<databaseChangeLog
+        xmlns="http://www.liquibase.org/xml/ns/dbchangelog"
+        xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+        xsi:schemaLocation="http://www.liquibase.org/xml/ns/dbchangelog http://www.liquibase.org/xml/ns/dbchangelog/dbchangelog-3.3.xsd">
+
+    <changeSet id="2480000" author="benjamin.broadaway@walmart.com">
+        <createTable tableName="ORG_CUSTOM_FORM_FILES">
+            <column name="ORG_ID" type="uuid"><constraints nullable="false"/></column>
+            <column name="FILE_PATH" type="varchar(1024)"><constraints nullable="false"/></column>
+            <column name="CONTENT_TYPE" type="varchar(255)"><constraints nullable="false"/></column>
+            <column name="FILE_SIZE" type="bigint"><constraints nullable="false"/></column>
+            <column name="DATA" type="bytea"><constraints nullable="false"/></column>
+            <column name="VISIBILITY" type="varchar(16)" defaultValue="PRIVATE"><constraints nullable="false"/></column>
+            <column name="OWNER_ID" type="uuid"><constraints nullable="true"/></column>
+            <column name="UPDATED_AT" type="timestamp with time zone" defaultValueComputed="CURRENT_TIMESTAMP"><constraints nullable="false"/></column>
+        </createTable>
+
+        <addPrimaryKey tableName="ORG_CUSTOM_FORM_FILES"
+                       columnNames="ORG_ID,FILE_PATH"
+                       constraintName="PK_ORG_CUSTOM_FORM_FILES"/>
+        <addForeignKeyConstraint baseTableName="ORG_CUSTOM_FORM_FILES"
+                                 baseColumnNames="ORG_ID"
+                                 constraintName="FK_ORG_CUSTOM_FORM_FILES_ORG"
+                                 referencedTableName="ORGANIZATIONS"
+                                 referencedColumnNames="ORG_ID"
+                                 onDelete="CASCADE"/>
+        <addForeignKeyConstraint baseTableName="ORG_CUSTOM_FORM_FILES"
+                                 baseColumnNames="OWNER_ID"
+                                 constraintName="FK_ORG_CUSTOM_FORM_FILES_OWNER"
+                                 referencedTableName="USERS"
+                                 referencedColumnNames="USER_ID"
+                                 onDelete="SET NULL"/>
+    </changeSet>
+</databaseChangeLog>
