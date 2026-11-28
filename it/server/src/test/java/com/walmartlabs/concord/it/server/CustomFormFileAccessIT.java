@@ -27,9 +27,11 @@ import org.junit.jupiter.api.Test;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.fail;
 
 public class CustomFormFileAccessIT extends AbstractServerIT {
@@ -56,9 +58,36 @@ public class CustomFormFileAccessIT extends AbstractServerIT {
 
         String filePath = "forms/shared/logo.svg";
         CustomFormFilesApi memberFilesApi = new CustomFormFilesApi(getApiClientForKey(memberKey.getKey()));
-        memberFilesApi.uploadCustomFormFile(orgName, filePath, "PUBLIC",
+        memberFilesApi.uploadCustomFormFile(orgName, filePath, "PRIVATE",
                 Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
                         "<svg/>".getBytes(StandardCharsets.UTF_8))));
+
+        String writer = "writer_" + randomString();
+        new UsersApi(adminClient).createOrUpdateUser(new CreateUserRequest()
+                .username(writer)
+                .type(CreateUserRequest.TypeEnum.LOCAL));
+        String writerTeam = "writers_" + randomString();
+        new TeamsApi(adminClient).createOrUpdateTeam(orgName, new TeamEntry().name(writerTeam));
+        new TeamsApi(adminClient).addUsersToTeam(orgName, writerTeam, false,
+                Collections.singletonList(new TeamUserEntry()
+                        .username(writer)
+                        .role(TeamUserEntry.RoleEnum.MEMBER)));
+        CreateApiKeyResponse writerKey = new ApiKeysApi(adminClient).createUserApiKey(new CreateApiKeyRequest()
+                .username(writer)
+                .userType(CreateApiKeyRequest.UserTypeEnum.LOCAL));
+        memberFilesApi.updateCustomFormFileAccess(orgName, filePath, Collections.singletonList(
+                new ResourceAccessEntry().teamName(writerTeam).level(ResourceAccessEntry.LevelEnum.WRITER)));
+
+        CustomFormFilesApi writerFilesApi = new CustomFormFilesApi(getApiClientForKey(writerKey.getKey()));
+        writerFilesApi.uploadCustomFormFile(orgName, filePath, "PRIVATE",
+                Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                        "<svg>updated</svg>".getBytes(StandardCharsets.UTF_8))));
+        try {
+            writerFilesApi.deleteCustomFormFile(orgName, filePath);
+            fail("A team Writer must not be able to delete Form Files");
+        } catch (ApiException e) {
+            assertEquals(403, e.getCode());
+        }
 
         String outsider = "outsider_" + randomString();
         new UsersApi(adminClient).createOrUpdateUser(new CreateUserRequest()
@@ -77,6 +106,60 @@ public class CustomFormFileAccessIT extends AbstractServerIT {
             assertEquals(403, e.getCode());
         }
 
+        for (String path : List.of("a-private.svg", "b-public.svg", "c-private.svg", "d-public.svg")) {
+            memberFilesApi.uploadCustomFormFile(orgName, path, path.contains("public") ? "PUBLIC" : "PRIVATE",
+                    Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                            "<svg/>".getBytes(StandardCharsets.UTF_8))));
+        }
+        writerFilesApi.uploadCustomFormFile(orgName, "e-owned.svg", "PRIVATE",
+                Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                        "<svg/>".getBytes(StandardCharsets.UTF_8))));
+        CustomFormFilesApi adminFilesApi = new CustomFormFilesApi(adminClient);
+        assertEquals(List.of("a-private.svg", "b-public.svg"), listPaths(adminFilesApi, orgName, 0, 2, null));
+        assertEquals(List.of("c-private.svg", "d-public.svg"), listPaths(adminFilesApi, orgName, 2, 2, null));
+        assertEquals(List.of("b-public.svg", "d-public.svg"), listPaths(writerFilesApi, orgName, 0, 2, null));
+        assertEquals(List.of("e-owned.svg", filePath), listPaths(writerFilesApi, orgName, 2, 2, null));
+        assertEquals(List.of(), listPaths(writerFilesApi, orgName, 4, 2, null));
+        assertEquals(List.of("b-public.svg", "d-public.svg", "e-owned.svg", filePath),
+                listPaths(writerFilesApi, orgName, null, null, null));
+        assertEquals(400, assertThrows(ApiException.class, () -> writerFilesApi.listCustomFormFiles(orgName, -1, 2, null)).getCode());
+        assertEquals(400, assertThrows(ApiException.class, () -> writerFilesApi.listCustomFormFiles(orgName, 0, 0, null)).getCode());
+
+        for (int i = 0; i < 31; i++) {
+            memberFilesApi.uploadCustomFormFile(orgName, String.format("z-%02d.svg", i), "PRIVATE",
+                    Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                            "<svg/>".getBytes(StandardCharsets.UTF_8))));
+        }
+        assertEquals(30, listPaths(adminFilesApi, orgName, null, null, null).size());
+        assertEquals(37, listPaths(adminFilesApi, orgName, 0, 50, null).size());
+
+        assertEquals(List.of("z-05.svg"), listPaths(adminFilesApi, orgName, null, null, "Z-05"));
+        assertEquals(List.of("z-10.svg", "z-11.svg"), listPaths(adminFilesApi, orgName, 10, 2, "z-"));
+        assertEquals(List.of("b-public.svg", "d-public.svg"), listPaths(writerFilesApi, orgName, null, null, "PUBLIC"));
+        assertEquals(List.of(), listPaths(writerFilesApi, orgName, null, null, "c-private"));
+
+        // the org already holds 37 files; fill up to the default limit of 100
+        for (int i = 0; i < 63; i++) {
+            memberFilesApi.uploadCustomFormFile(orgName, String.format("y-%02d.svg", i), "PRIVATE",
+                    Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                            "<svg/>".getBytes(StandardCharsets.UTF_8))));
+        }
+        assertEquals(100L, memberFilesApi.getCustomFormFileCapacity(orgName).getFileCount());
+        assertEquals(100L, memberFilesApi.getCustomFormFileCapacity(orgName).getMaxFiles());
+        assertEquals(400, assertThrows(ApiException.class, () -> memberFilesApi.uploadCustomFormFile(orgName, "one-too-many.svg", "PRIVATE",
+                Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                        "<svg/>".getBytes(StandardCharsets.UTF_8))))).getCode());
+        // replacing an existing file doesn't add to the count
+        memberFilesApi.uploadCustomFormFile(orgName, "y-00.svg", "PRIVATE",
+                Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"),
+                        "<svg></svg>".getBytes(StandardCharsets.UTF_8))));
+
         memberFilesApi.deleteCustomFormFile(orgName, filePath);
+    }
+
+    private static List<String> listPaths(CustomFormFilesApi api, String orgName, Integer offset, Integer limit, String filter) throws Exception {
+        return api.listCustomFormFiles(orgName, offset, limit, filter).stream()
+                .map(CustomFormFileEntry::getPath)
+                .toList();
     }
 }

@@ -22,3 +22,7 @@ The database-backed Form Files concurrency tests use a disposable PostgreSQL
 database supplied via `FORM_FILE_TEST_DATABASE_URL`,
 `FORM_FILE_TEST_DATABASE_USER`, and `FORM_FILE_TEST_DATABASE_PASSWORD`. The test
 user must be able to create and drop a schema.
+
+Making a Form File public, including via upload, atomically clears its Team
+access rules. Public files cannot be assigned Team access rules; making the
+file private again does not restore them.

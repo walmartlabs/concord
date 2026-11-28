@@ -44,7 +44,11 @@ public interface FormFileStorageRule extends Serializable {
     @Value.Parameter
     Long maxSizeInBytes();
 
-    static FormFileStorageRule of(String msg, Long maxSizeInBytes) {
-        return ImmutableFormFileStorageRule.of(msg, maxSizeInBytes);
+    @Nullable
+    @Value.Parameter
+    Long maxFiles();
+
+    static FormFileStorageRule of(String msg, Long maxSizeInBytes, Long maxFiles) {
+        return ImmutableFormFileStorageRule.of(msg, maxSizeInBytes, maxFiles);
     }
 }
