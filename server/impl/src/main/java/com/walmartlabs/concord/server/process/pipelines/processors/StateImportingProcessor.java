@@ -20,6 +20,7 @@ package com.walmartlabs.concord.server.process.pipelines.processors;
  * =====
  */
 
+import com.walmartlabs.concord.dependencymanager.DependencyManager;
 import com.walmartlabs.concord.imports.Import;
 import com.walmartlabs.concord.imports.Imports;
 import com.walmartlabs.concord.repository.FetchResult;
@@ -36,13 +37,20 @@ import com.walmartlabs.concord.server.sdk.metrics.WithTimer;
 
 import javax.inject.Inject;
 import java.io.IOException;
+import java.io.InputStream;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.DigestInputStream;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.ListIterator;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
@@ -54,7 +62,7 @@ import static com.walmartlabs.concord.server.process.pipelines.processors.Reposi
  * <p/>
  * Files that can be recreated from a repository or an import are skipped. Custom form files
  * are skipped only when every file of the form comes from an unmodified, immutably identified
- * source (a Git commit); such forms are loaded lazily and the
+ * source (a Git commit or a released Maven artifact); such forms are loaded lazily and the
  * identities are saved in the {@code _custom_forms.json} item. All other forms are stored
  * in the process state as is.
  */
@@ -64,10 +72,12 @@ public class StateImportingProcessor implements PayloadProcessor {
     private static final String CUSTOM_FORMS = Constants.Files.CUSTOM_FORMS;
 
     private final ProcessStateManager stateManager;
+    private final DependencyManager dependencyManager;
 
     @Inject
-    public StateImportingProcessor(ProcessStateManager stateManager) {
+    public StateImportingProcessor(ProcessStateManager stateManager, DependencyManager dependencyManager) {
         this.stateManager = stateManager;
+        this.dependencyManager = dependencyManager;
     }
 
     @Override
@@ -141,7 +151,8 @@ public class StateImportingProcessor implements PayloadProcessor {
         }
 
         Imports imports = payload.getHeader(Payload.IMPORTS);
-        return imports != null && imports.items().stream().anyMatch(Import.GitDefinition.class::isInstance);
+        return imports != null && imports.items().stream().anyMatch(item ->
+                item instanceof Import.GitDefinition || item instanceof Import.MvnDefinition);
     }
 
     /**
@@ -184,7 +195,10 @@ public class StateImportingProcessor implements PayloadProcessor {
 
         String path = info.getPath();
         if (info.getUrl().startsWith("mvn://")) {
-            return null;
+            String version = info.getCommitId() != null ? info.getCommitId() : info.getBranch();
+            String digest = mavenDigest(info.getUrl() + ":" + version, version);
+            return digest == null ? null : new CustomFormsState.Source(CustomFormsState.TYPE_MVN, true,
+                    info.getUrl(), version, digest, path, null, List.of(), null);
         }
 
         FetchResult result = repository.fetchResult();
@@ -204,8 +218,34 @@ public class StateImportingProcessor implements PayloadProcessor {
                     git.exclude() == null ? List.of() : git.exclude(), secret);
         }
 
-        // other import types are mutable or not reloadable, they are always stored in the process state
+        if (item instanceof Import.MvnDefinition mvn) {
+            String digest = mavenDigest(mvn.url(), mvn.url());
+            return digest == null ? null : new CustomFormsState.Source(CustomFormsState.TYPE_MVN, false,
+                    mvn.url(), null, digest, null, mvn.dest(), List.of(), null);
+        }
+
+        // directory imports are mutable, they are always stored in the process state
         return null;
+    }
+
+    /**
+     * Returns the SHA-256 of the artifact or {@code null} if it is a snapshot or can't be resolved.
+     */
+    private String mavenDigest(String url, String version) {
+        if (version == null || version.toUpperCase(Locale.ROOT).endsWith("-SNAPSHOT")) {
+            return null;
+        }
+
+        try {
+            Path artifact = dependencyManager.resolveSingle(new URI(url)).getPath();
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new DigestInputStream(Files.newInputStream(artifact), digest)) {
+                in.transferTo(java.io.OutputStream.nullOutputStream());
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (IOException | java.net.URISyntaxException | NoSuchAlgorithmException e) {
+            return null;
+        }
     }
 
     private FormScan scan(Path workspace, List<Snapshot> snapshots, List<CustomFormsState.Source> sourceRefs) {

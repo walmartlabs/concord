@@ -25,6 +25,7 @@ import com.walmartlabs.concord.imports.Import.DirectoryDefinition;
 import com.walmartlabs.concord.repository.LastModifiedSnapshot;
 import com.walmartlabs.concord.repository.Snapshot;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -43,7 +44,9 @@ public class DirectoryProcessor implements ImportProcessor<DirectoryDefinition> 
         String entrySrc = importEntry.src();
 
         Path src;
-        if (entrySrc.startsWith("/")) {
+        if (entrySrc.startsWith("file:")) {
+            src = Paths.get(URI.create(entrySrc));
+        } else if (entrySrc.startsWith("/")) {
             src = Paths.get(entrySrc);
         } else {
             src = workDir.resolve(entrySrc).normalize();

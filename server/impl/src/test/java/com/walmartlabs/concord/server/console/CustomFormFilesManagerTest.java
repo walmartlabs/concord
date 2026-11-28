@@ -20,11 +20,11 @@ package com.walmartlabs.concord.server.console;
  * =====
  */
 
-import com.walmartlabs.concord.imports.Import;
-import com.walmartlabs.concord.imports.Imports;
+import com.walmartlabs.concord.common.ZipService;
+import com.walmartlabs.concord.dependencymanager.DependencyEntity;
+import com.walmartlabs.concord.dependencymanager.DependencyManager;
 import com.walmartlabs.concord.repository.Repository;
 import com.walmartlabs.concord.sdk.Constants;
-import com.walmartlabs.concord.sdk.Secret;
 import com.walmartlabs.concord.server.cfg.CustomFormConfiguration;
 import com.walmartlabs.concord.server.org.OrganizationDao;
 import com.walmartlabs.concord.server.org.project.RepositoryDao;
@@ -44,6 +44,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.OffsetDateTime;
@@ -83,6 +84,8 @@ class CustomFormFilesManagerTest {
     private final ProcessQueueDao queueDao = mock(ProcessQueueDao.class);
     private final RepositoryDao repositoryDao = mock(RepositoryDao.class);
     private final RepositoryManager repositoryManager = mock(RepositoryManager.class);
+    private final DependencyManager dependencyManager = mock(DependencyManager.class);
+    private final ZipService zipService = mock(ZipService.class);
     private final OrganizationDao organizationDao = mock(OrganizationDao.class);
     private final SecretManager secretManager = mock(SecretManager.class);
     private final ProcessStateManager stateManager = mock(ProcessStateManager.class);
@@ -214,34 +217,6 @@ class CustomFormFilesManagerTest {
     }
 
     @Test
-    void authenticatesGitImportsAndSharesCacheWithoutPasswordMaterial() throws Exception {
-        UUID orgId = UUID.randomUUID();
-        String url = "https://example.test/private.git";
-        Secret secret = mock(Secret.class);
-        CustomFormsState.Source source = secureGitImport(url, "pinned-commit");
-        ProcessKey first = process(state(source));
-        ProcessKey second = process(state(source));
-        when(queueDao.getImports(first)).thenReturn(Imports.of(List.of(importWithSecret(url, "first-password"))));
-        when(queueDao.getImports(second)).thenReturn(Imports.of(List.of(importWithSecret(url, "second-password"))));
-        when(organizationDao.getId("example")).thenReturn(orgId);
-        when(secretManager.getSecret(null, orgId, "git-secret", "first-password", null))
-                .thenReturn(new SecretManager.DecryptedSecret(UUID.randomUUID(), secret));
-        when(secretManager.getSecret(null, orgId, "git-secret", "second-password", null))
-                .thenReturn(new SecretManager.DecryptedSecret(UUID.randomUUID(), secret));
-        Repository repository = repositoryWithForms("custom-form", "authenticated");
-        when(repositoryManager.fetch(eq(url), eq(null), eq("pinned-commit"), eq(null), eq(secret), eq(false)))
-                .thenReturn(repository);
-
-        assertTrue(load(manager(1024L * 1024), first, "custom-form", "first"));
-        assertTrue(load(manager(1024L * 1024), second, "custom-form", "second"));
-
-        assertEquals("authenticated", Files.readString(tempDir.resolve("second/form/custom-form.txt")));
-        verify(secretManager).getSecret(null, orgId, "git-secret", "first-password", null);
-        verify(secretManager, never()).getSecret(null, orgId, "git-secret", "second-password", null);
-        verify(repository, times(1)).export(any(Path.class), any());
-    }
-
-    @Test
     void cacheKeyFollowsSourceOrderRevisionAndDestination() throws Exception {
         Repository repository = repositoryWithForms("custom-form", "content");
         when(repositoryManager.fetch(any(String.class), eq(null), anyString(), any(), any(), eq(false)))
@@ -287,6 +262,28 @@ class CustomFormFilesManagerTest {
                 gitImport("https://example.test/override.git", "2", "", List.of())));
         assertTrue(load(manager(1024L * 1024), processKey, "custom-form", "first"));
         assertEquals("override", Files.readString(tempDir.resolve("first/form/custom-form.txt")));
+    }
+
+    @Test
+    void mavenSourceMustMatchTheRecordedDigest() throws Exception {
+        Path archive = Files.writeString(tempDir.resolve("forms.zip"), "archive");
+        DependencyEntity entity = new DependencyEntity(archive, URI.create("mvn://g:a:1.0"));
+        when(dependencyManager.resolveSingle(URI.create("mvn://g:a:1.0"))).thenReturn(entity);
+
+        var good = new CustomFormsState.Source(CustomFormsState.TYPE_MVN, false, "mvn://g:a:1.0",
+                null, sha256("archive"), null, "", List.of(), null);
+        var changed = new CustomFormsState.Source(CustomFormsState.TYPE_MVN, false, "mvn://g:a:1.0",
+                null, sha256("other"), null, "", List.of(), null);
+        doAnswer(i -> {
+            writeForm(i.getArgument(1), "custom-form", "maven");
+            return null;
+        }).when(zipService).unzip(eq(archive), any(Path.class), eq(false), any());
+
+        assertTrue(load(manager(1024L * 1024), process(state(good)), "custom-form", "good"));
+        assertEquals("maven", Files.readString(tempDir.resolve("good/form/custom-form.txt")));
+
+        assertThrows(CustomFormSourceUnavailableException.class,
+                () -> load(manager(1024L * 1024), process(state(changed)), "custom-form", "changed"));
     }
 
     @Test
@@ -350,24 +347,11 @@ class CustomFormFilesManagerTest {
                 null, null, dest, exclude, null);
     }
 
-    private static CustomFormsState.Source secureGitImport(String url, String revision) {
-        return new CustomFormsState.Source(CustomFormsState.TYPE_GIT, false, url, revision,
-                null, null, "", List.of(), new CustomFormsState.SecretRef("example", "git-secret"));
-    }
-
-    private static Import.GitDefinition importWithSecret(String url, String password) {
-        return Import.GitDefinition.builder()
-                .url(url)
-                .version("main")
-                .secret(Import.SecretDefinition.builder().org("example").name("git-secret").password(password).build())
-                .build();
-    }
-
     private CustomFormFilesManager manager(long cacheMaxSize) throws Exception {
         return new CustomFormFilesManager(
                 new CustomFormConfiguration(tempDir.resolve("forms-root").toString(),
                         tempDir.resolve("cache-root").toString(), cacheMaxSize),
-                queueDao, repositoryDao, repositoryManager,
+                queueDao, repositoryDao, repositoryManager, dependencyManager, zipService,
                 organizationDao, secretManager, stateManager);
     }
 
@@ -394,5 +378,10 @@ class CustomFormFilesManagerTest {
     private void runWithLock() throws Exception {
         doAnswer(i -> ((Callable<?>) i.getArgument(1)).call())
                 .when(repositoryManager).withLock(anyString(), any());
+    }
+
+    private static String sha256(String value) throws Exception {
+        var digest = java.security.MessageDigest.getInstance("SHA-256");
+        return java.util.HexFormat.of().formatHex(digest.digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
     }
 }

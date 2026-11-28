@@ -20,6 +20,8 @@ package com.walmartlabs.concord.server.console;
  * =====
  */
 
+import com.walmartlabs.concord.common.ZipService;
+import com.walmartlabs.concord.dependencymanager.DependencyManager;
 import com.walmartlabs.concord.imports.Import;
 import com.walmartlabs.concord.imports.Imports;
 import com.walmartlabs.concord.repository.FetchRequest;
@@ -40,12 +42,15 @@ import com.walmartlabs.concord.server.sdk.ProcessKey;
 
 import javax.inject.Inject;
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.security.DigestInputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -76,6 +81,8 @@ public class CustomFormFilesManager {
     private final ProcessQueueDao queueDao;
     private final RepositoryDao repositoryDao;
     private final RepositoryManager repositoryManager;
+    private final DependencyManager dependencyManager;
+    private final ZipService zipService;
     private final OrganizationDao organizationDao;
     private final SecretManager secretManager;
     private final ProcessStateManager stateManager;
@@ -85,6 +92,8 @@ public class CustomFormFilesManager {
                                   ProcessQueueDao queueDao,
                                   RepositoryDao repositoryDao,
                                   RepositoryManager repositoryManager,
+                                  DependencyManager dependencyManager,
+                                  ZipService zipService,
                                   OrganizationDao organizationDao,
                                   SecretManager secretManager,
                                   ProcessStateManager stateManager) {
@@ -92,6 +101,8 @@ public class CustomFormFilesManager {
         this.queueDao = queueDao;
         this.repositoryDao = repositoryDao;
         this.repositoryManager = repositoryManager;
+        this.dependencyManager = dependencyManager;
+        this.zipService = zipService;
         this.organizationDao = organizationDao;
         this.secretManager = secretManager;
         this.stateManager = stateManager;
@@ -169,10 +180,11 @@ public class CustomFormFilesManager {
         List<String> identities = new ArrayList<>();
         for (int i = 0; i < sources.size(); i++) {
             CustomFormsState.Source s = sources.get(i);
+            boolean mvn = CustomFormsState.TYPE_MVN.equals(s.type());
             identities.add(sourceIdentity("ordered-source", List.of(
                     Integer.toString(i),
                     sourceIdentity(s.type() + (s.main() ? ":main" : ":import"), List.of(
-                            normalizeRepositoryUrl(s.url()),
+                            mvn ? normalizeMavenUrl(s.url()) : normalizeRepositoryUrl(s.url()),
                             optional(s.revision()).toLowerCase(Locale.ROOT),
                             optional(s.digest()),
                             normalizePath(s.path()),
@@ -184,7 +196,9 @@ public class CustomFormFilesManager {
 
     private void export(ProcessKey processKey, CustomFormsState.Source source, Path destination) throws Exception {
         try {
-            if (source.main()) {
+            if (CustomFormsState.TYPE_MVN.equals(source.type())) {
+                exportMaven(processKey, source, destination);
+            } else if (source.main()) {
                 exportMainGit(processKey, source, destination);
             } else {
                 exportGitImport(processKey, source, destination);
@@ -205,6 +219,26 @@ public class CustomFormFilesManager {
             repositoryManager.fetch(process.projectId(), pinned, false).export(destination);
             return null;
         });
+    }
+
+    private void exportMaven(ProcessKey processKey, CustomFormsState.Source source, Path destination) throws IOException {
+        String url = source.main() ? source.url() + ":" + source.revision() : source.url();
+        Path archive = resolveMavenArtifact(url);
+        if (!optional(source.digest()).equals(sha256File(archive))) {
+            throw new CustomFormSourceUnavailableException("Maven artifact '" + url
+                    + "' no longer matches the one the process was started with");
+        }
+
+        Path target = normalizePath(source.dest()).isEmpty()
+                ? destination
+                : destination.resolve(normalizePath(source.dest()));
+        if (source.main()) {
+            ProcessEntry process = mainProcess(processKey);
+            RepositoryEntry pinned = new RepositoryEntry(mainRepository(process, source), null, source.revision());
+            repositoryManager.fetch(process.projectId(), pinned, false).export(destination);
+        } else {
+            zipService.unzip(archive, target, false, StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private void exportGitImport(ProcessKey processKey, CustomFormsState.Source source, Path destination) {
@@ -240,12 +274,28 @@ public class CustomFormFilesManager {
         if (entry == null) {
             throw new CustomFormSourceUnavailableException("The process' repository no longer exists");
         }
-        if (!normalizeRepositoryUrl(entry.getUrl()).equals(normalizeRepositoryUrl(source.url()))
+        if (!normalizeRepositoryUrlOrMaven(entry.getUrl()).equals(normalizeRepositoryUrlOrMaven(source.url()))
                 || !normalizePath(entry.getPath()).equals(normalizePath(source.path()))) {
             throw new CustomFormSourceUnavailableException("The process' repository '" + source.url()
                     + "' is no longer configured the way the process was started");
         }
         return entry;
+    }
+
+    private static String normalizeRepositoryUrlOrMaven(String url) {
+        return optional(url).startsWith("mvn://") ? normalizeMavenUrl(url) : normalizeRepositoryUrl(url);
+    }
+
+    private Path resolveMavenArtifact(String url) throws IOException {
+        try {
+            return dependencyManager.resolveSingle(new URI(url)).getPath();
+        } catch (URISyntaxException e) {
+            throw new IllegalArgumentException("Invalid Maven import URL: " + url, e);
+        }
+    }
+
+    private static String normalizeMavenUrl(String url) {
+        return optional(url).trim();
     }
 
     /**
@@ -334,6 +384,22 @@ public class CustomFormFilesManager {
                     Files.copy(path, destination, StandardCopyOption.REPLACE_EXISTING);
                 }
             }
+        }
+    }
+
+    private static String sha256File(Path file) throws IOException {
+        MessageDigest digest = newSha256();
+        try (InputStream in = new DigestInputStream(Files.newInputStream(file), digest)) {
+            in.transferTo(java.io.OutputStream.nullOutputStream());
+        }
+        return HexFormat.of().formatHex(digest.digest());
+    }
+
+    private static MessageDigest newSha256() {
+        try {
+            return MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 
