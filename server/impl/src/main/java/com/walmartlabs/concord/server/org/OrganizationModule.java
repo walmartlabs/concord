@@ -22,6 +22,9 @@ package com.walmartlabs.concord.server.org;
 
 import com.google.inject.Binder;
 import com.google.inject.Module;
+import com.walmartlabs.concord.server.org.customform.CustomFormFileDao;
+import com.walmartlabs.concord.server.org.customform.CustomFormFileManager;
+import com.walmartlabs.concord.server.org.customform.CustomFormFileResource;
 import com.walmartlabs.concord.server.org.inventory.InventoryModule;
 import com.walmartlabs.concord.server.org.jsonstore.JsonStoreModule;
 import com.walmartlabs.concord.server.org.policy.PolicyModule;
@@ -39,8 +42,11 @@ public class OrganizationModule implements Module {
     public void configure(Binder binder) {
         binder.bind(OrganizationDao.class).in(SINGLETON);
         binder.bind(OrganizationManager.class).in(SINGLETON);
+        binder.bind(CustomFormFileDao.class).in(SINGLETON);
+        binder.bind(CustomFormFileManager.class).in(SINGLETON);
 
         bindJaxRsResource(binder, OrganizationResource.class);
+        bindJaxRsResource(binder, CustomFormFileResource.class);
         bindJaxRsResource(binder, ProjectProcessResource.class);
 
         binder.install(new InventoryModule());
