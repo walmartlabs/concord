@@ -423,6 +423,12 @@ public class Constants {
         public static final String FORM_FILES = "_form_files";
 
         /**
+         * JSON file describing the process' custom forms: form names, forms retained in
+         * the process state and the pinned identities of the sources the others can be reloaded from.
+         */
+        public static final String CUSTOM_FORMS = "_custom_forms.json";
+
+        /**
          * File which contains data of process' OUT variables.
          */
         public static final String OUT_VALUES_FILE_NAME = "out.json";

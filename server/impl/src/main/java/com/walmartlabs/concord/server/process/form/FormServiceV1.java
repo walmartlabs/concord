@@ -112,7 +112,7 @@ public class FormServiceV1 {
             String name = f.getFormDefinition().getName();
 
             String s = FORMS_RESOURCES_PATH + "/" + f.getFormDefinition().getName();
-            boolean branding = stateManager.exists(processKey, s);
+            boolean branding = CustomFormFileMarker.exists(stateManager, processKey, s);
 
             Map<String, Object> opts = f.getOptions();
             boolean yield = MapUtils.getBoolean(opts, "yield", false);
@@ -200,7 +200,7 @@ public class FormServiceV1 {
     }
 
     public boolean exists(PartialProcessKey processKey, String path) {
-        return stateManager.exists(processKey, path);
+        return CustomFormFileMarker.exists(stateManager, processKey, path);
     }
 
     private static FormSubmitResult toResult(PartialProcessKey processKey, Form f, io.takari.bpm.form.FormSubmitResult r) {

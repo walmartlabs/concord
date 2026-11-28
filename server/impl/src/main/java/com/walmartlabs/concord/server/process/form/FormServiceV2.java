@@ -107,7 +107,7 @@ public class FormServiceV2 {
         for (Form f : forms) {
             String name = f.name();
             String s = FORMS_RESOURCES_PATH + "/" + f.name();
-            boolean branding = stateManager.exists(processKey, s);
+            boolean branding = CustomFormFileMarker.exists(stateManager, processKey, s);
             Map runAs = f.options().runAs();
 
             result.add(new FormListEntry(name, branding, f.options().isYield(), runAs));
@@ -171,7 +171,7 @@ public class FormServiceV2 {
     }
 
     public boolean exists(PartialProcessKey processKey, String path) {
-        return stateManager.exists(processKey, path);
+        return CustomFormFileMarker.exists(stateManager, processKey, path);
     }
 
     public String nextFormId(ProcessKey processKey) {

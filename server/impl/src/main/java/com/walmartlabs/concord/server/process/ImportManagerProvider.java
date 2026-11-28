@@ -27,6 +27,7 @@ import com.walmartlabs.concord.imports.Import.SecretDefinition;
 import com.walmartlabs.concord.imports.ImportManager;
 import com.walmartlabs.concord.imports.ImportManagerFactory;
 import com.walmartlabs.concord.imports.RepositoryExporter;
+import com.walmartlabs.concord.repository.FetchResult;
 import com.walmartlabs.concord.repository.Repository;
 import com.walmartlabs.concord.repository.Snapshot;
 import com.walmartlabs.concord.sdk.Secret;
@@ -83,7 +84,12 @@ public class ImportManagerProvider implements Provider<ImportManager> {
                 if (entry.dest() != null) {
                     dst = dst.resolve(Objects.requireNonNull(entry.dest()));
                 }
-                return repository.export(dst, entry.exclude());
+                Snapshot snapshot = repository.export(dst, entry.exclude());
+                FetchResult result = repository.fetchResult();
+                if (result == null || result.head() == null) {
+                    return snapshot;
+                }
+                return new ResolvedGitSnapshot(snapshot, result.head());
             });
         }
 
