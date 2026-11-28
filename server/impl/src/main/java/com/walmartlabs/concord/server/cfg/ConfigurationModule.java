@@ -51,6 +51,7 @@ public class ConfigurationModule implements Module {
         binder.bind(ConcordSecretStoreConfiguration.class).in(SINGLETON);
         binder.bind(ConsoleConfiguration.class).in(SINGLETON);
         binder.bind(CustomFormConfiguration.class).in(SINGLETON);
+        binder.bind(CustomFormFileAccessConfiguration.class).in(SINGLETON);
         binder.bind(DependenciesConfiguration.class).in(SINGLETON);
         binder.bind(EmailNotifierConfiguration.class).in(SINGLETON);
         binder.bind(EnqueueWorkersConfiguration.class).in(SINGLETON);
