@@ -48,3 +48,22 @@ user must be able to create and drop a schema.
 Making a Form File public, including via upload, atomically clears its Team
 access rules. Public files cannot be assigned Team access rules; making the
 file private again does not restore them.
+
+The source form cache is separate from the directory served by `/forms`.
+By default it uses a temporary directory; set `forms.cacheDir` for a persistent
+cache. The cache and `forms.baseDir` must not overlap. `forms.cacheMaxSize` limits retained
+source-form file content to 1 GiB by default; set it to a non-negative number
+of bytes. On admission, older entries are evicted first. An export that exceeds
+the limit, or cannot fit because entries are in use, is served from temporary
+files and not retained. If the limit is reduced, existing entries are trimmed
+on subsequent admissions when they are not in use; the cache can temporarily
+exceed the new limit. Temporary export workspaces, directory metadata and lock
+files are not included in the limit and can require additional disk space.
+Work left by an interrupted export is removed when its lock stripe is next used.
+The directory is dedicated to Concord's cache; cache admissions scan the
+retained entries to calculate usage.
+
+Servers sharing a cache directory must use the same limit and a filesystem that
+supports cross-process file locks and atomic directory moves. All servers using
+the directory must use this cache implementation; do not remove its lock files
+while servers are running.

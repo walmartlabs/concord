@@ -79,19 +79,22 @@ public class CustomFormServiceV2 {
     private final ProcessQueueDao queueDao;
     private final ProcessKeyCache processKeyCache;
     private final ObjectMapper objectMapper;
+    private final CustomFormFilesManager customFormFilesManager;
 
     @Inject
     public CustomFormServiceV2(CustomFormConfiguration cfg,
                                FormServiceV2 formService,
                                ProcessStateManager stateManager,
                                ProcessQueueDao queueDao,
-                               ProcessKeyCache processKeyCache) {
+                               ProcessKeyCache processKeyCache,
+                               CustomFormFilesManager customFormFilesManager) {
 
         this.cfg = cfg;
         this.formService = formService;
         this.stateManager = stateManager;
         this.queueDao = queueDao;
         this.processKeyCache = processKeyCache;
+        this.customFormFilesManager = customFormFilesManager;
 
         this.objectMapper = new ObjectMapper()
                 .enable(SerializationFeature.INDENT_OUTPUT);
@@ -123,8 +126,10 @@ public class CustomFormServiceV2 {
             }
 
             String resource = FormServiceV1.FORMS_RESOURCES_PATH + "/" + form.name();
-            // copy original branding files into the target directory
-            boolean branded = stateManager.exportDirectory(processKey, resource, copyTo(formDir));
+            boolean branded = customFormFilesManager.copyFormFiles(processKey, form.name(), formDir, dst);
+            if (!branded) {
+                branded = stateManager.exportDirectory(processKey, resource, copyTo(formDir));
+            }
             if (!branded) {
                 // not branded, redirect to the default wizard
                 String uri = String.format(NON_BRANDED_FORM_URL_TEMPLATE, processKey, formName);
@@ -136,7 +141,10 @@ public class CustomFormServiceV2 {
 
             // copy shared resources (if present)
             copySharedResources(processKey, dst);
-        } catch (IOException e) {
+        } catch (CustomFormSourceUnavailableException e) {
+            log.warn("startSession ['{}', '{}'] -> custom form sources are not available: {}", processKey, formName, e.getMessage());
+            throw new ConcordApplicationException("Custom form sources are not available: " + e.getMessage(), Status.SERVICE_UNAVAILABLE);
+        } catch (Exception e) {
             log.warn("startSession ['{}', '{}'] -> error while preparing a custom form: {}", processKey, formName, e);
             throw new ConcordApplicationException("Error while preparing a custom form", e);
         }
