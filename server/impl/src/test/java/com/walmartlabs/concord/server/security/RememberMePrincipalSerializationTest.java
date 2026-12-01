@@ -25,6 +25,8 @@ import com.walmartlabs.concord.server.cfg.PrincipalSerializationConfiguration;
 import com.walmartlabs.concord.server.cfg.RememberMeConfiguration;
 import com.walmartlabs.concord.server.security.apikey.ApiKey;
 import com.walmartlabs.concord.server.security.apikey.ApiKeyPrincipalSerializer;
+import com.walmartlabs.concord.server.security.github.GithubKey;
+import com.walmartlabs.concord.server.security.github.GithubKeyPrincipalSerializer;
 import com.walmartlabs.concord.server.security.ldap.UsernamePasswordTokenPrincipalSerializer;
 import com.walmartlabs.concord.server.security.rememberme.ConcordRememberMeManager;
 import jakarta.servlet.http.Cookie;
@@ -125,6 +127,19 @@ class RememberMePrincipalSerializationTest {
     }
 
     @Test
+    void rejectsProcessOnlyPrincipalTypesInJsonCookies() {
+        var serializer = principalSerializer(false, true);
+        var cookie = cookieSerializer(serializer);
+        var principals = new SimplePrincipalCollection(new GithubKey("test-key", UUID.randomUUID(), null), "github");
+        var json = serializer.serialize(principals);
+
+        var restored = serializer.deserialize(json).orElseThrow().oneByType(GithubKey.class);
+        assertEquals("test-key", restored.getKey());
+        var error = assertThrows(RuntimeException.class, () -> cookie.deserialize(json));
+        assertInstanceOf(IllegalArgumentException.class, error.getCause());
+    }
+
+    @Test
     void rejectsStringsInLegacyPrincipalSlots() {
         var cookie = cookieSerializer(principalSerializer(false, true));
         var principals = new SimplePrincipalCollection("test-user", "test");
@@ -206,7 +221,7 @@ class RememberMePrincipalSerializationTest {
         when(config.isLegacyCookieReadEnabled()).thenReturn(legacyCookieRead);
         var mapper = new ObjectMapperProvider().get();
         return new PrincipalCollectionSerializer(mapper, Set.of(new UsernamePasswordTokenPrincipalSerializer(mapper),
-                new ApiKeyPrincipalSerializer(mapper)), config);
+                new ApiKeyPrincipalSerializer(mapper), new GithubKeyPrincipalSerializer(mapper)), config);
     }
 
     private static Serializer<PrincipalCollection> cookieSerializer(PrincipalCollectionSerializer serializer) {

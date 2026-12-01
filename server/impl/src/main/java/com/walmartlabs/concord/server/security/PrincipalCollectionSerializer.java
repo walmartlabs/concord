@@ -67,13 +67,13 @@ public class PrincipalCollectionSerializer {
     private static final String SNAPSHOT_TYPE = "concord.security.principal-collection";
     private static final int SNAPSHOT_VERSION = 1;
 
+    private static final Set<Class<?>> REMEMBER_ME_PRINCIPAL_CLASSES = Set.of(UsernamePasswordToken.class, ApiKey.class);
     private static final int MAX_LEGACY_COOKIE_BYTES = 4096;
     private static final int MAX_LEGACY_COOKIE_DEPTH = 12;
     private static final int MAX_LEGACY_COOKIE_REFERENCES = 256;
     private static final int MAX_LEGACY_COOKIE_COLLECTION_CAPACITY = 256;
     private static final Set<Class<?>> LEGACY_COOKIE_CLASSES = Set.of(SimplePrincipalCollection.class,
-            LinkedHashMap.class, HashMap.class, LinkedHashSet.class, HashSet.class,
-            UsernamePasswordToken.class, ApiKey.class, UUID.class);
+            LinkedHashMap.class, HashMap.class, LinkedHashSet.class, HashSet.class, UUID.class);
 
     private final ObjectMapper objectMapper;
     private final boolean legacyWriteEnabled;
@@ -152,7 +152,7 @@ public class PrincipalCollectionSerializer {
         }
 
         if (isJson(data)) {
-            return deserializeJson(data);
+            return deserializeJson(data, false);
         }
 
         return Optional.of(deserializeLegacy(data, null));
@@ -164,7 +164,7 @@ public class PrincipalCollectionSerializer {
         }
 
         if (isJson(data)) {
-            return deserializeJson(data);
+            return deserializeJson(data, true);
         }
 
         if (!legacyCookieReadEnabled) {
@@ -176,11 +176,15 @@ public class PrincipalCollectionSerializer {
         var principals = deserializeLegacy(data, PrincipalCollectionSerializer::filterLegacyCookie);
         // ObjectInputFilter does not inspect strings. Check the actual principals after reading the collection.
         for (var principal : (Set<?>) principals.asSet()) {
-            if (principal == null || (principal.getClass() != UsernamePasswordToken.class && principal.getClass() != ApiKey.class)) {
+            if (!isRememberMePrincipal(principal)) {
                 throw new IllegalArgumentException("Unexpected principal in legacy remember-me cookie");
             }
         }
         return Optional.of(principals);
+    }
+
+    public static boolean isRememberMePrincipal(Object principal) {
+        return principal != null && REMEMBER_ME_PRINCIPAL_CLASSES.contains(principal.getClass());
     }
 
     public Optional<PrincipalCollection> deserialize(InputStream in) {
@@ -201,7 +205,7 @@ public class PrincipalCollectionSerializer {
         return baos.toByteArray();
     }
 
-    private Optional<PrincipalCollection> deserializeJson(byte[] data) {
+    private Optional<PrincipalCollection> deserializeJson(byte[] data, boolean rememberMeCookie) {
         try {
             var snapshot = objectMapper.readValue(data, Snapshot.class);
             if (!SNAPSHOT_TYPE.equals(snapshot.type())) {
@@ -215,6 +219,9 @@ public class PrincipalCollectionSerializer {
             if (snapshot.principals() != null) {
                 for (var p : snapshot.principals()) {
                     var serializer = getSerializer(p.type());
+                    if (rememberMeCookie && !REMEMBER_ME_PRINCIPAL_CLASSES.contains(serializer.principalType())) {
+                        throw new IllegalArgumentException("Unexpected principal in remember-me cookie");
+                    }
                     var principal = serializer.deserialize(p.data());
                     if (principal == null) {
                         throw new IllegalArgumentException("Principal serializer for type '" + p.type() + "' returned null");
@@ -258,7 +265,7 @@ public class PrincipalCollectionSerializer {
         // HashMap and HashSet use this array type for their internal allocation checks.
         if ((type == Map.Entry[].class && info.arrayLength() <= MAX_LEGACY_COOKIE_COLLECTION_CAPACITY)
                 || (type == char[].class && info.arrayLength() <= MAX_LEGACY_COOKIE_BYTES)
-                || LEGACY_COOKIE_CLASSES.contains(type)) {
+                || LEGACY_COOKIE_CLASSES.contains(type) || REMEMBER_ME_PRINCIPAL_CLASSES.contains(type)) {
             return ObjectInputFilter.Status.ALLOWED;
         }
         return ObjectInputFilter.Status.REJECTED;

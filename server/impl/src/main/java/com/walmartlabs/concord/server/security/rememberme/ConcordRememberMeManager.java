@@ -22,8 +22,6 @@ package com.walmartlabs.concord.server.security.rememberme;
 
 import com.walmartlabs.concord.server.cfg.RememberMeConfiguration;
 import com.walmartlabs.concord.server.security.PrincipalCollectionSerializer;
-import com.walmartlabs.concord.server.security.apikey.ApiKey;
-import org.apache.shiro.authc.UsernamePasswordToken;
 import org.apache.shiro.lang.io.SerializationException;
 import org.apache.shiro.lang.io.Serializer;
 import org.apache.shiro.subject.PrincipalCollection;
@@ -66,7 +64,7 @@ public class ConcordRememberMeManager extends CookieRememberMeManager {
         for (String realmName : src.getRealmNames()) {
             Collection<?> principals = src.fromRealm(realmName);
             for (Object p : principals) {
-                if (p instanceof UsernamePasswordToken || p instanceof ApiKey) {
+                if (PrincipalCollectionSerializer.isRememberMePrincipal(p)) {
                     dst.add(p, realmName);
                 }
             }
