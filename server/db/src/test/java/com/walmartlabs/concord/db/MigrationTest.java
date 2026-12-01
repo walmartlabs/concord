@@ -27,13 +27,19 @@ import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.containers.wait.strategy.Wait;
 import org.testcontainers.utility.DockerImageName;
 
+import java.sql.Connection;
+import java.sql.DatabaseMetaData;
+import java.sql.SQLException;
 import java.time.Duration;
 import java.util.Base64;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.TimeUnit;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class MigrationTest {
 
@@ -55,10 +61,13 @@ public class MigrationTest {
 
     @Test
     @Timeout(value = 1, unit = TimeUnit.MINUTES)
-    public void regularMigration() {
+    public void regularMigration() throws SQLException {
         try (var db = createDbContainer()) {
             db.start();
             applyMigrations(db);
+            try (var connection = db.createConnection("")) {
+                assertCustomFormFileSchema(connection);
+            }
         }
     }
 
@@ -91,6 +100,59 @@ public class MigrationTest {
     private void applyMigrations(PostgreSQLContainer<?> db) {
         var cfg = new DatabaseConfigurationImpl(db.getJdbcUrl(), db.getUsername(), db.getPassword());
         DataSourceUtils.migrateDb(cfg, new MainDBChangeLogProvider());
+    }
+
+    private static void assertCustomFormFileSchema(Connection connection) throws SQLException {
+        var metadata = connection.getMetaData();
+        Set<String> fileColumns = new HashSet<>();
+        try (var columns = metadata.getColumns(null, "public", "org_custom_form_files", null)) {
+            while (columns.next()) {
+                fileColumns.add(columns.getString("COLUMN_NAME"));
+            }
+        }
+        assertTrue(fileColumns.containsAll(Set.of(
+                "org_id", "file_path", "content_type", "file_size", "data", "visibility", "updated_at")),
+                "organization custom form files table should contain its persisted file fields");
+        assertTrue(primaryKeyColumns(metadata, "org_custom_form_files")
+                        .containsAll(Set.of("org_id", "file_path")),
+                "organization custom form files should be keyed by organization and file path");
+
+        Set<String> accessColumns = new HashSet<>();
+        try (var columns = metadata.getColumns(null, "public", "org_custom_form_team_access", null)) {
+            while (columns.next()) {
+                accessColumns.add(columns.getString("COLUMN_NAME"));
+            }
+        }
+        assertTrue(accessColumns.containsAll(Set.of("org_id", "file_path", "team_id", "access_level")),
+                "custom form team access table should contain per-file access fields");
+        assertTrue(primaryKeyColumns(metadata, "org_custom_form_team_access")
+                        .containsAll(Set.of("org_id", "file_path", "team_id")),
+                "team access should be keyed by organization, file path, and team");
+
+        Set<String> accessForeignTables = new HashSet<>();
+        boolean cascadesOnFileDelete = false;
+        try (var keys = metadata.getImportedKeys(null, "public", "org_custom_form_team_access")) {
+            while (keys.next()) {
+                String referencedTable = keys.getString("PKTABLE_NAME");
+                accessForeignTables.add(referencedTable);
+                cascadesOnFileDelete |= "org_custom_form_files".equals(referencedTable)
+                        && keys.getShort("DELETE_RULE") == DatabaseMetaData.importedKeyCascade;
+            }
+        }
+        assertTrue(accessForeignTables.containsAll(Set.of("org_custom_form_files", "teams")),
+                "team access should reference custom form files and teams");
+        assertTrue(cascadesOnFileDelete, "team access should be deleted with its custom form file");
+    }
+
+    private static Set<String> primaryKeyColumns(DatabaseMetaData metadata, String table)
+            throws SQLException {
+        Set<String> result = new HashSet<>();
+        try (var keys = metadata.getPrimaryKeys(null, "public", table)) {
+            while (keys.next()) {
+                result.add(keys.getString("COLUMN_NAME"));
+            }
+        }
+        return result;
     }
 
     private static String base64(String s) {
