@@ -48,6 +48,7 @@ public class UsernamePasswordTokenPrincipalSerializer extends AbstractPrincipalS
         var password = principal.getPassword();
         put(data, "password", password != null ? new String(password) : null);
         data.put("rememberMe", principal.isRememberMe());
+        put(data, "host", principal.getHost());
         return toBytes(objectMapper, data);
     }
 
@@ -56,9 +57,7 @@ public class UsernamePasswordTokenPrincipalSerializer extends AbstractPrincipalS
         var node = toJsonNode(objectMapper, data);
         var username = text(node, "username");
         var password = text(node, "password");
-        if (username == null && password == null) {
-            return new UsernamePasswordToken();
-        }
-        return new UsernamePasswordToken(username, password != null ? password.toCharArray() : null, bool(node, "rememberMe"));
+        return new UsernamePasswordToken(username, password != null ? password.toCharArray() : null,
+                bool(node, "rememberMe"), text(node, "host"));
     }
 }

@@ -107,7 +107,7 @@ public class ConcordRememberMeManager extends CookieRememberMeManager {
 
         @Override
         public PrincipalCollection deserialize(byte[] bytes) throws SerializationException {
-            return principalCollectionSerializer.deserialize(bytes).orElse(null);
+            return principalCollectionSerializer.deserializeRememberMeCookie(bytes).orElse(null);
         }
     }
 }

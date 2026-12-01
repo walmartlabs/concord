@@ -26,12 +26,12 @@ import javax.inject.Inject;
 import java.io.Serializable;
 
 /**
- * Controls the write format of principal collections (process state, "remember me" cookies).
+ * Controls the write format of principal collections and the retirement of legacy "remember me" cookies.
  *
  * <p>By default ({@code legacyWriteEnabled = false}) principal collections are written in the JSON snapshot
  * format, which requires a registered {@link com.walmartlabs.concord.server.sdk.security.PrincipalSerializer}
- * for every concrete principal class. Deserialization always accepts both the JSON format and the legacy
- * Java-serialization format, regardless of this flag.
+ * for every concrete principal class. Process state can be read in either format. Reading legacy cookies
+ * requires {@code legacyCookieReadEnabled = true}, which is the default.
  *
  * <p>Rolling upgrade contract:
  * <ol>
@@ -45,6 +45,9 @@ import java.io.Serializable;
  * formats.</li>
  * <li>Non-Serializable plugin principals are supported only after all writers have left legacy mode. The
  * codec implementation alone is not enough while legacy writes remain enabled.</li>
+ * <li>After all nodes have stopped writing legacy cookies and those cookies have expired, set
+ * {@code concord-server.principalSerialization.legacyCookieReadEnabled = false} and restart. Any remaining
+ * legacy cookies will be discarded and users can sign in again. Legacy writes require legacy cookie reads.</li>
  * <li>Returning the flag to {@code true} does not convert JSON already persisted or issued in cookies; it
  * does not make rollback to old binaries safe. No backfill or downgrade migrator is introduced.</li>
  * </ol>
@@ -57,7 +60,15 @@ public class PrincipalSerializationConfiguration implements Serializable {
     @Config("principalSerialization.legacyWriteEnabled")
     private boolean legacyWriteEnabled;
 
+    @Inject
+    @Config("principalSerialization.legacyCookieReadEnabled")
+    private boolean legacyCookieReadEnabled = true;
+
     public boolean isLegacyWriteEnabled() {
         return legacyWriteEnabled;
+    }
+
+    public boolean isLegacyCookieReadEnabled() {
+        return legacyCookieReadEnabled;
     }
 }
