@@ -2,8 +2,16 @@
 
 ## [2.48.0] - TBD
 
+### Added
+
+- server-sdk, oneops: add external event submission API and use server SDK
+([#1424](https://github.com/walmartlabs/concord/pull/1424)).
+
+### Changed
+
 - agent-operator: generate the AgentPool CRD from the model
 ([#1437](https://github.com/walmartlabs/concord/pull/1437)).
+
 
 
 ## [2.47.0] - 2026-11-10
