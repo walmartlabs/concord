@@ -276,6 +276,27 @@ public class ProcessIT extends AbstractServerIT {
         ApiKeysApi apiKeyResource = new ApiKeysApi(getApiClient());
         CreateApiKeyResponse apiKeyA = apiKeyResource.createUserApiKey(new CreateApiKeyRequest().username(userAName));
 
+        // forking requires WRITER access to the parent's project (or being an admin or the parent's initiator),
+        // so the parent process runs in a project where the user A is a writer
+        String orgName = "org_" + randomString();
+        new OrganizationsApi(getApiClient()).createOrUpdateOrg(new OrganizationEntry().name(orgName));
+
+        String projectName = "project_" + randomString();
+        ProjectsApi projectsApi = new ProjectsApi(getApiClient());
+        projectsApi.createOrUpdateProject(orgName, new ProjectEntry()
+                .name(projectName)
+                .rawPayloadMode(ProjectEntry.RawPayloadModeEnum.EVERYONE));
+
+        String teamName = "writers_" + randomString();
+        TeamsApi teamsApi = new TeamsApi(getApiClient());
+        CreateTeamResponse team = teamsApi.createOrUpdateTeam(orgName, new TeamEntry().name(teamName));
+        teamsApi.addUsersToTeam(orgName, teamName, true, List.of(new TeamUserEntry().username(userAName)));
+        projectsApi.updateProjectAccessLevel(orgName, projectName, new ResourceAccessEntry()
+                .teamId(team.getId())
+                .orgName(orgName)
+                .teamName(teamName)
+                .level(ResourceAccessEntry.LevelEnum.WRITER));
+
         String yaml = new String(Files.readAllBytes(Paths.get(ProcessIT.class.getResource("forkInitiator").toURI()).resolve("concord.yml")));
         yaml = yaml.replace("{{apiKey}}", apiKeyA.getKey());
 
@@ -286,6 +307,8 @@ public class ProcessIT extends AbstractServerIT {
         PathUtils.deleteRecursively(tmp);
 
         Map<String, Object> input = new HashMap<>();
+        input.put("org", orgName);
+        input.put("project", projectName);
         input.put("archive", payload);
 
         StartProcessResponse parentSpr = start(input);
