@@ -1,10 +1,10 @@
 # Temporary, must be removed before the merge.
 #
-# Looks for the 16-minute stall of a Maven Central download that the "build" workflow of
-# the master branch has on some x86 runners:
-# - "probe": Docker removes containers and a network, curl opens connections right after;
-# - "tail": the end of the real sequence, it/console and then the start of it/runtime-v1;
-# - "mono": the complete build as the master branch runs it.
+# The "build" workflow of the master branch has a 16-minute stall of a Maven Central download
+# on some x86 runners. These jobs run the complete build as the master branch does, with:
+# - the default settings (the stall is expected);
+# - net.ipv4.tcp_retries2=8;
+# - the HTTP transport of the current Maven Resolver in concord-maven-plugin.
 name: ci-tuning-stall
 
 on:
@@ -20,38 +20,6 @@ permissions:
   contents: read
 
 jobs:
-  probe:
-    name: "probe #${{ matrix.replica }}"
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-
-    strategy:
-      matrix:
-        replica: [ 1, 2, 3, 4, 5, 6 ]
-      fail-fast: false
-
-    steps:
-      - name: Login to DockerHub
-        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
-        if: github.event.pull_request.head.repo.full_name == 'walmartlabs/concord'
-        with:
-          username: ${{ secrets.OSS_DOCKERHUB_USERNAME }}
-          password: ${{ secrets.OSS_DOCKERHUB_PASSWORD }}
-
-      - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - name: Run the probe
-        run: .github/ci-tuning/teardown-probe.sh "${RUNNER_TEMP}/stall"
-
-      - name: Upload the logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: stall-probe-${{ matrix.replica }}
-          path: ${{ runner.temp }}/stall
-          retention-days: 14
-
   maven:
     name: "${{ matrix.cell.flow }} ${{ matrix.cell.variant }} #${{ matrix.cell.replica }}"
     runs-on: ubuntu-24.04
@@ -62,25 +30,19 @@ jobs:
 
     strategy:
       matrix:
-        # flow:
-        #   mono - the complete build
-        #   tail - the build without tests, then it/console and the start of it/runtime-v1
         # variant:
-        #   master - one test JVM and the default runner JVM options in it/server, as in the master branch
         #   pr - the settings of this PR
-        #   "-retries" - with net.ipv4.tcp_retries2=8
+        #   pr-retries - with net.ipv4.tcp_retries2=8
+        #   pr-transport - with .github/ci-tuning/resolver-transport.patch
         cell:
-          - { flow: mono, variant: master, replica: 1 }
-          - { flow: mono, variant: master, replica: 2 }
-          - { flow: mono, variant: master, replica: 3 }
-          - { flow: mono, variant: master-retries, replica: 1 }
-          - { flow: mono, variant: master-retries, replica: 2 }
           - { flow: mono, variant: pr, replica: 1 }
           - { flow: mono, variant: pr, replica: 2 }
-          - { flow: tail, variant: pr, replica: 1 }
-          - { flow: tail, variant: pr, replica: 2 }
-          - { flow: tail, variant: pr-retries, replica: 1 }
-          - { flow: tail, variant: pr-retries, replica: 2 }
+          - { flow: mono, variant: pr-retries, replica: 1 }
+          - { flow: mono, variant: pr-retries, replica: 2 }
+          - { flow: mono, variant: pr-transport, replica: 1 }
+          - { flow: mono, variant: pr-transport, replica: 2 }
+          - { flow: mono, variant: pr-transport, replica: 3 }
+          - { flow: mono, variant: pr-transport, replica: 4 }
       fail-fast: false
 
     steps:
@@ -126,8 +88,8 @@ jobs:
           # the caches of the master branch have no Concord artifacts
           rm -rf "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord"
 
-          if [[ "${{ matrix.cell.variant }}" == master* ]]; then
-            git apply -R .github/ci-tuning/runner-jvm-options.patch
+          if [[ "${{ matrix.cell.variant }}" == *-transport ]]; then
+            git apply .github/ci-tuning/resolver-transport.patch
             git status --short
           fi
 
@@ -143,30 +105,15 @@ jobs:
             sleep 45
           done
 
-      - name: Build without tests
-        if: matrix.cell.flow == 'tail'
-        run: |
-          ./mvnw -s .github/settings.xml -B clean install -DskipTests \
-            -Dmaven.repo.local="${MAVEN_REPO_LOCAL}" \
-            -Djava.io.tmpdir="${WORK}" \
-            -Pgha -Pdocker
-
-          # it/runtime-v1 must download it again
-          rm -rf "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord/concord-targetplatform/2.25.1"
-
       - name: Run Maven
         run: |
-          if [[ "${{ matrix.cell.flow }}" == "mono" ]]; then
-            # a failed test must not end the build before the point of interest
-            goals=(clean install -Dmaven.test.failure.ignore=true)
-            if [[ "${{ matrix.cell.variant }}" == master* ]]; then
-              goals+=(-Dit.forkCount=1)
-            fi
-          else
-            goals=(verify -pl it/console,it/runtime-v1 -Dit.test=LoginIT -Dit.failIfNoSpecifiedTests=false)
-          fi
+          # a failed test must not end the build before the point of interest
+          goals=(clean install -Dmaven.test.failure.ignore=true)
 
           .github/ci-tuning/stall-watch.sh "${RUNNER_TEMP}/stall/mvn.log" "${RUNNER_TEMP}/stall" stop &
+
+          # to see which HTTP transport Maven loads, and from where
+          export MAVEN_OPTS="-Xlog:class+load:file=${RUNNER_TEMP}/stall/classes.log"
 
           rc=0
           ./mvnw -s .github/settings.xml -B "${goals[@]}" \
@@ -176,6 +123,9 @@ jobs:
 
           sleep 5
           echo "Maven: exit code ${rc}"
+          grep -E ' org\.eclipse\.aether\.transport\.http\.(HttpTransporter|HttpTransporterFactory|GlobalState) | org\.apache\.http\.impl\.client\.(DecompressingHttpClient|InternalHttpClient) ' \
+            "${RUNNER_TEMP}/stall/classes.log" | tee "${RUNNER_TEMP}/stall/transport-classes.txt" || true
+          rm -f "${RUNNER_TEMP}/stall/classes.log"
           if [ ! -f "${RUNNER_TEMP}/stall/stall.txt" ]; then
             echo "No result."
             exit 1
