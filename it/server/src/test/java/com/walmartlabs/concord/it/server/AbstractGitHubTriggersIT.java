@@ -36,13 +36,26 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardOpenOption;
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 public abstract class AbstractGitHubTriggersIT extends AbstractServerIT {
+
+    /**
+     * The organization of the repository refresh processes.
+     */
+    private static final String SYSTEM_ORG_NAME = "ConcordSystem";
+
+    /**
+     * The organizations of the current test.
+     */
+    private final Set<String> orgNames = new HashSet<>();
 
     protected static String toRepoName(Path p) {
         return p.getParent().getFileName() + "/" + p.getFileName();
@@ -59,6 +72,8 @@ public abstract class AbstractGitHubTriggersIT extends AbstractServerIT {
     }
 
     protected Path initProjectAndRepo(String orgName, String projectName, String repoName, String repoBranch, Path bareRepo) throws Exception {
+        orgNames.add(orgName);
+
         ProjectsApi projectsApi = new ProjectsApi(getApiClient());
 
         RepositoryEntry repo = new RepositoryEntry()
@@ -130,26 +145,29 @@ public abstract class AbstractGitHubTriggersIT extends AbstractServerIT {
         throw new RuntimeException("Process wait interrupted");
     }
 
-    protected int waitForProcessesToFinish() throws Exception {
+    /**
+     * Waits for the processes that the current test can start: the processes of its organizations
+     * and the repository refresh processes. Other tests can use the same server at the same time,
+     * their processes are not relevant.
+     */
+    protected void waitForProcessesToFinish() throws Exception {
         ProcessV2Api processApi = new ProcessV2Api(getApiClient());
+
+        List<String> orgs = new ArrayList<>(orgNames);
+        orgs.add(SYSTEM_ORG_NAME);
+
         while (true) {
-            List<ProcessEntry> l = processApi.listProcesses(ProcessListFilter.builder().build());
-
             boolean allDone = true;
-            for (ProcessEntry e : l) {
-                if (e.getStatus() == StatusEnum.NEW
-                        || e.getStatus() == StatusEnum.PREPARING
-                        || e.getStatus() == StatusEnum.ENQUEUED
-                        || e.getStatus() == StatusEnum.STARTING
-                        || e.getStatus() == StatusEnum.RUNNING) {
-
+            for (String orgName : orgs) {
+                List<ProcessEntry> l = processApi.listProcesses(ProcessListFilter.builder().orgName(orgName).build());
+                if (l.stream().anyMatch(e -> isActive(e.getStatus()))) {
                     allDone = false;
                     break;
                 }
             }
 
             if (allDone) {
-                return l.size();
+                return;
             }
 
             Thread.sleep(1000);
@@ -214,10 +232,19 @@ public abstract class AbstractGitHubTriggersIT extends AbstractServerIT {
     protected void deleteOrg(String orgName) throws Exception {
         OrganizationsApi orgApi = new OrganizationsApi(getApiClient());
         orgApi.deleteOrg(orgName, "yes");
+        orgNames.remove(orgName);
     }
 
     protected static String resourceToString(String resource) throws Exception {
         return ITUtils.resourceToString(AbstractGitHubTriggersIT.class, resource);
+    }
+
+    private static boolean isActive(StatusEnum status) {
+        return status == StatusEnum.NEW
+                || status == StatusEnum.PREPARING
+                || status == StatusEnum.ENQUEUED
+                || status == StatusEnum.STARTING
+                || status == StatusEnum.RUNNING;
     }
 
     protected boolean isFinished(StatusEnum status) {
