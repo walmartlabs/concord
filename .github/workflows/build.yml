@@ -39,6 +39,8 @@ jobs:
     env:
       WORK: ${{ github.workspace }}/tmp
       MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
+      # the Maven Wrapper keeps Maven in the cached directory
+      MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
 
     strategy:
       matrix:
@@ -143,6 +145,8 @@ jobs:
     env:
       WORK: ${{ github.workspace }}/tmp
       MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
+      # the Maven Wrapper keeps Maven in the cached directory
+      MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
 
     strategy:
       matrix:

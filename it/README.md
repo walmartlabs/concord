@@ -32,6 +32,10 @@ Notes:
   flows. Modify an existing flow only when the previous behavior is explicitly
   no longer supported, or when the fixture itself is incorrect, and document the
   reason in the corresponding change.
+- `it/server` runs its test classes in four JVMs at the same time. All of them
+  use the same server and agent, so a test must not depend on the state that
+  other tests can change. Add `-Dit.forkCount=1` to run the classes one after
+  another.
 - The single-test command starts Postgres, Concord Server, Concord Agent,
   and Selenium via Docker.
 - The first `LoginIT` run may need to pull browser images, so it can be
