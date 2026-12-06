@@ -94,6 +94,17 @@ public final class ConcordConfiguration {
                         prefork {
                             enabled = true
                         }
+                        # the test flows are short, a C1-only JIT and the serial GC make the runner JVMs cheaper to start
+                        runner {
+                            jvmParams = [
+                                "-Xmx128m",
+                                "-XX:+HeapDumpOnOutOfMemoryError",
+                                "-XX:+ExitOnOutOfMemoryError",
+                                "-XX:HeapDumpPath=/tmp",
+                                "-XX:TieredStopAtLevel=1",
+                                "-XX:+UseSerialGC"
+                            ]
+                        }
                         server {
                             #apiKey = "%%agentApiKey%%"
                         }
