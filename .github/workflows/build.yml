@@ -58,6 +58,10 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
 
     steps:
+      # a connection that the network silently dropped must not block its client for 15 minutes
+      - name: Limit TCP retransmissions
+        run: sudo sysctl -w net.ipv4.tcp_retries2=8
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
         with:
@@ -122,9 +126,10 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
+      # keep the released Concord artifacts; the build depends on some of them
       - name: Remove local Concord artifacts from Maven cache
         if: success()
-        run: rm -rf "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord"
+        run: find "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord" -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
 
       - name: Save Maven cache
         if: success() && steps.restore-maven-cache.outputs.cache-hit != 'true'
@@ -167,6 +172,10 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
 
     steps:
+      # a connection that the network silently dropped must not block its client for 15 minutes
+      - name: Limit TCP retransmissions
+        run: sudo sysctl -w net.ipv4.tcp_retries2=8
+
       - name: Login to DockerHub
         uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
         if: github.event.pull_request.head.repo.full_name == 'walmartlabs/concord'
