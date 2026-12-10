@@ -71,6 +71,26 @@ class ProcessStatePolicyTest {
         assertEquals(List.of("_attachments/policy.json"), importFiles("_attachments", tempDir));
     }
 
+    @Test
+    void itemPathIsSlashSeparatedOnWindowsStyleSeparators() {
+        // what a Windows filesystem would hand us for ".concord\policy.json"
+        assertEquals(POLICY_FILE_PATH, ProcessStateManager.toItemPath(null, ".concord\\policy.json", "\\"));
+        assertEquals(POLICY_FILE_PATH, ProcessStateManager.toItemPath(".concord/", "policy.json", "\\"));
+        assertEquals("_attachments/a/b.txt", ProcessStateManager.toItemPath("_attachments/", "a\\b.txt", "\\"));
+    }
+
+    @Test
+    void itemPathIsUnchangedOnPosixSeparators() {
+        assertEquals(POLICY_FILE_PATH, ProcessStateManager.toItemPath(null, ".concord/policy.json", "/"));
+        // a backslash is a legal file name character on POSIX and must not be rewritten
+        assertEquals("a\\b", ProcessStateManager.toItemPath(null, "a\\b", "/"));
+    }
+
+    @Test
+    void normalizesRelativePaths() {
+        assertEquals(POLICY_FILE_PATH, ProcessStateManager.toItemPath(null, Path.of(".concord", ".", "policy.json")));
+    }
+
     private static List<String> importFiles(String prefix, Path src) throws Exception {
         List<String> inserted = new ArrayList<>();
         try (MockConnection connection = spy(new MockConnection(ctx -> {

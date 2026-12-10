@@ -356,10 +356,10 @@ public class ProcessStateManager extends AbstractDao {
 
     private void doImportPath(DSLContext tx, ProcessStateTable table, ProcessKey processKey, String path, Path src, BiFunction<Path, BasicFileAttributes, Boolean> filter) {
         String prefix = fixPath(path);
-        Path target = Paths.get(prefix != null ? prefix : "");
         // Policies are generated at download time, including for states created by older servers.
+        // Compare the exact item path that would be stored, so the filter and the stored value can't diverge.
         BiFunction<Path, BasicFileAttributes, Boolean> importFilter = (file, attrs) ->
-                !POLICY_FILE_PATH.equals(target.resolve(src.relativize(file)).normalize().toString())
+                !POLICY_FILE_PATH.equals(toItemPath(prefix, src.relativize(file)))
                         && filter.apply(file, attrs);
         PolicyEngine policyEngine = assertPolicy(tx, processKey, src, importFilter);
 
@@ -368,7 +368,7 @@ public class ProcessStateManager extends AbstractDao {
             Files.walkFileTree(src, new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                    if (!importFilter.apply(file, attrs)) {
+                    if (Boolean.FALSE.equals(importFilter.apply(file, attrs))) {
                         return FileVisitResult.CONTINUE;
                     }
 
@@ -381,10 +381,7 @@ public class ProcessStateManager extends AbstractDao {
                                 " This is most likely a bug.");
                     }
 
-                    String n = p.toString();
-                    if (prefix != null) {
-                        n = prefix + n;
-                    }
+                    String n = toItemPath(prefix, p);
 
                     Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(file);
                     int unixMode = Posix.unixMode(permissions);
@@ -670,6 +667,19 @@ public class ProcessStateManager extends AbstractDao {
         }
 
         return p;
+    }
+
+    /**
+     * Converts a path relative to the import root into a {@code ITEM_PATH} value:
+     * normalized, {@code /}-separated regardless of the platform, with the optional prefix prepended.
+     */
+    static String toItemPath(String prefix, Path relative) {
+        return toItemPath(prefix, relative.normalize().toString(), relative.getFileSystem().getSeparator());
+    }
+
+    static String toItemPath(String prefix, String relative, String separator) {
+        String n = PATH_SEPARATOR.equals(separator) ? relative : relative.replace(separator, PATH_SEPARATOR);
+        return prefix != null ? prefix + n : n;
     }
 
     private static String relativize(String parent, String child) {
