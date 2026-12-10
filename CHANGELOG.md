@@ -10,7 +10,37 @@
 ### Changed
 
 - agent-operator: generate the AgentPool CRD from the model
-([#1437](https://github.com/walmartlabs/concord/pull/1437)).
+([#1437](https://github.com/walmartlabs/concord/pull/1437));
+- agent-operator: delete and replace terminated pods
+([#1435](https://github.com/walmartlabs/concord/pull/1435));
+- agent-operator: pin agent directories in the example pool
+([#1446](https://github.com/walmartlabs/concord/pull/1446));
+- agent: remove the empty per-job log directory with the log
+([#1447](https://github.com/walmartlabs/concord/pull/1447));
+- runtime-v2: initialize out variables to empty list on empty loop
+([#1428](https://github.com/walmartlabs/concord/pull/1428));
+- concord-server: check repository policies when creating or updating a project
+([#1462](https://github.com/walmartlabs/concord/pull/1462));
+- targetplatform: remove duplicate jetty-ee10-webapp dependency
+([#1433](https://github.com/walmartlabs/concord/pull/1433));
+- server, targetplatform: clean up leftovers of the Jakarta migration
+([#1439](https://github.com/walmartlabs/concord/pull/1439));
+- server: stop the codegen database right after generate-sources
+([#1434](https://github.com/walmartlabs/concord/pull/1434));
+- client2: remove the temporary OpenAPI migration test
+([#1438](https://github.com/walmartlabs/concord/pull/1438));
+- it/server: migrate to osixia/openldap 2.x
+([#1451](https://github.com/walmartlabs/concord/pull/1451)).
+
+### Breaking
+
+- server: restrict LDAP lookups to the configured search base
+([#1461](https://github.com/walmartlabs/concord/pull/1461)).
+    - LDAP principals (for example, by DN) outside the `searchBase` in the
+      server configuration are no longer resolved. If your users or groups
+      live outside that base, widen `searchBase` to a common ancestor that
+      contains them before upgrading.
+    - DN lookups now match only the exact entry, not its subtree.
 
 
 
