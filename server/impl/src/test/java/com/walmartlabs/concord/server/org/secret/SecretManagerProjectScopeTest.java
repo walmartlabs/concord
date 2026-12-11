@@ -86,6 +86,8 @@ class SecretManagerProjectScopeTest {
         auditLog = mock(AuditLog.class);
         auditEntry = mock(AuditLog.EntryBuilder.class, RETURNS_SELF);
         orgManager = mock(OrganizationManager.class);
+        // SecretManager#assertAccess resolves the org through assertReadAccess
+        when(orgManager.assertReadAccess(ORG_ID)).thenReturn(mock(OrganizationEntry.class));
         var cfg = mock(SecretStoreConfiguration.class);
         when(cfg.getServerPwd()).thenReturn(SERVER_PASSWORD);
         when(stores.getSecretStore("test")).thenReturn(store);
@@ -263,7 +265,6 @@ class SecretManagerProjectScopeTest {
     @Test
     void internalScopeStillAllowsAuthorizedNonGlobalReader() {
         when(subject.hasRole(Roles.SYSTEM_READER)).thenReturn(false);
-        when(orgManager.assertAccess(ORG_ID, false)).thenReturn(mock(OrganizationEntry.class));
         when(secretDao.hasAccessLevel(eq(SECRET_ID), any(), any())).thenReturn(true);
         resolve(secret(SecretType.DATA, SecretEncryptedByType.SERVER_KEY, OTHER_PROJECT_ID));
         encrypt(null);
@@ -275,7 +276,6 @@ class SecretManagerProjectScopeTest {
     @Test
     void privateAclStillAppliesToRunAsAndGenericReads() {
         when(subject.hasRole(Roles.SYSTEM_READER)).thenReturn(false);
-        when(orgManager.assertAccess(ORG_ID, false)).thenReturn(mock(OrganizationEntry.class));
         resolve(secret(SecretType.DATA, SecretEncryptedByType.SERVER_KEY, PROJECT_ID));
 
         assertThrows(UnauthorizedException.class, () -> manager.assertApiKey(PROJECT_ID, ORG_ID, SECRET_NAME, null));
