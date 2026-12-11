@@ -32,12 +32,15 @@ jobs:
             echo "skip_tests=false" >> $GITHUB_OUTPUT
           fi
 
+  # builds the artifacts and the Docker images, runs the unit tests
   build:
     needs: check-labels
     if: needs.check-labels.outputs.skip == 'false'
     env:
       WORK: ${{ github.workspace }}/tmp
       MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
+      # the Maven Wrapper keeps Maven in the cached directory
+      MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
 
     strategy:
       matrix:
@@ -55,6 +58,10 @@ jobs:
     runs-on: ${{ matrix.runs_on }}
 
     steps:
+      # a connection that the network silently dropped must not block its client for 15 minutes
+      - name: Limit TCP retransmissions
+        run: sudo sysctl -w net.ipv4.tcp_retries2=8
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@4d04d5d9486b7bd6fa91e7baf45bbb4f8b9deedd # v4.0.0
         with:
@@ -93,11 +100,36 @@ jobs:
           ./mvnw -s .github/settings.xml -B clean install \
             -Dmaven.repo.local="${MAVEN_REPO_LOCAL}" \
             -Djava.io.tmpdir="${WORK}" \
-            -Pgha -Pdocker -Pit${{ matrix.extra_profiles }}
+            -Pgha -Pdocker${{ matrix.extra_profiles }}
 
+      - name: Export Docker images and Concord artifacts
+        run: |
+          set -o pipefail
+          mkdir -p "${RUNNER_TEMP}/build-output"
+          docker save \
+            walmartlabs/concord-base \
+            walmartlabs/concord-ansible \
+            walmartlabs/concord-server \
+            walmartlabs/concord-agent \
+            walmartlabs/concord-agent-operator \
+            | zstd -T0 -3 -o "${RUNNER_TEMP}/build-output/images.tar.zst"
+          tar -C "${MAVEN_REPO_LOCAL}" -cf - com/walmartlabs/concord \
+            | zstd -T0 -3 -o "${RUNNER_TEMP}/build-output/concord-artifacts.tar.zst"
+          ls -l "${RUNNER_TEMP}/build-output"
+
+      - name: Upload Docker images and Concord artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: build-output-${{ matrix.cache_key }}
+          path: ${{ runner.temp }}/build-output
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      # keep the released Concord artifacts, the build depends on some of them
       - name: Remove local Concord artifacts from Maven cache
         if: success()
-        run: rm -rf "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord"
+        run: find "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord" -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
 
       - name: Save Maven cache
         if: success() && steps.restore-maven-cache.outputs.cache-hit != 'true'
@@ -105,3 +137,100 @@ jobs:
         with:
           path: ${{ env.MAVEN_REPO_LOCAL }}
           key: ${{ steps.restore-maven-cache.outputs.cache-primary-key }}
+
+  # runs the integration tests using the output of the build job
+  it:
+    needs: build
+    name: it (${{ matrix.suite }}, ${{ matrix.runs_on }})
+    env:
+      WORK: ${{ github.workspace }}/tmp
+      MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
+      # the Maven Wrapper keeps Maven in the cached directory
+      MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
+
+    strategy:
+      matrix:
+        runs_on: [ ubuntu-24.04, ubuntu-24.04-arm ]
+        suite: [ server, runtime-v2, other ]
+        include:
+          - runs_on: ubuntu-24.04
+            jdk_version: '25'
+            cache_key: 'jdk25'
+            extra_profiles: ''
+          - runs_on: ubuntu-24.04-arm
+            jdk_version: '25'
+            cache_key: 'jdk25-aarch64'
+            extra_profiles: ' -Pjdk25-aarch64'
+          - suite: server
+            modules: it/server
+          - suite: runtime-v2
+            modules: it/runtime-v2
+          - suite: other
+            modules: it/console,it/runtime-v1,it/compat,it/agent-operator,it/testing-server
+      fail-fast: false
+
+    runs-on: ${{ matrix.runs_on }}
+
+    steps:
+      # a connection that the network silently dropped must not block its client for 15 minutes
+      - name: Limit TCP retransmissions
+        run: sudo sysctl -w net.ipv4.tcp_retries2=8
+
+      - name: Login to DockerHub
+        uses: docker/login-action@b45d80f862d83dbcd57f89517bcf500b2ab88fb2 # v4.0.0
+        if: github.event.pull_request.head.repo.full_name == 'walmartlabs/concord'
+        with:
+          username: ${{ secrets.OSS_DOCKERHUB_USERNAME }}
+          password: ${{ secrets.OSS_DOCKERHUB_PASSWORD }}
+
+      - name: Set up JDK
+        uses: actions/setup-java@be666c2fcd27ec809703dec50e508c2fdc7f6654 # v5.2.0
+        with:
+          java-version: '${{ matrix.jdk_version }}'
+          distribution: 'temurin'
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Restore Maven cache
+        uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ env.MAVEN_REPO_LOCAL }}
+          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
+          restore-keys: |
+            ${{ runner.os }}-maven-${{ matrix.cache_key }}-
+            ${{ runner.os }}-maven-
+
+      - name: Download Docker images and Concord artifacts
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: build-output-${{ matrix.cache_key }}
+          path: ${{ runner.temp }}/build-output
+
+      - name: Load Docker images and Concord artifacts
+        run: |
+          set -o pipefail
+          mkdir -p "${WORK}" "${MAVEN_REPO_LOCAL}"
+          chmod 1777 "${WORK}"
+          zstd -dc "${RUNNER_TEMP}/build-output/images.tar.zst" | docker load
+          zstd -dc "${RUNNER_TEMP}/build-output/concord-artifacts.tar.zst" | tar -C "${MAVEN_REPO_LOCAL}" -xf -
+          rm -rf "${RUNNER_TEMP}/build-output"
+
+      - name: Run integration tests with Maven
+        run: |
+          ./mvnw -s .github/settings.xml -B verify \
+            -Dmaven.repo.local="${MAVEN_REPO_LOCAL}" \
+            -Djava.io.tmpdir="${WORK}" \
+            -Pgha -Pdocker -Pit${{ matrix.extra_profiles }} \
+            -pl ${{ matrix.modules }}
+
+      # the test JVMs of it/server run in parallel and their output is mixed in the job's log
+      - name: Upload test reports
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-reports-${{ matrix.suite }}-${{ matrix.cache_key }}
+          path: |
+            it/*/target/failsafe-reports
+            it/console/target/screenshots
+          retention-days: 7
