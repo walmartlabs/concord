@@ -56,6 +56,21 @@ import static com.walmartlabs.concord.server.process.state.ProcessStateManager.p
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
+/**
+ * Tests for the access rules on the process form endpoints (list, get, submit).
+ * <p>
+ * Rules under test: callers with process read access may use any form; callers without it may only
+ * use forms that explicitly delegate to them via {@code runAs} (username or LDAP group).
+ * <p>
+ * Conventions:
+ * <ul>
+ *     <li>"V1"/"V2" are the two runtimes. The runtime is detected from the process state, see {@link #forms}.</li>
+ *     <li>Most tests mock {@link ProcessAccessManager}; {@code real*} tests use the real one with mocked
+ *     queue/project managers to cover the actual access rules.</li>
+ *     <li>{@code @TestFactory} methods run the same scenario for every case (e.g. V1 and V2) through
+ *     {@link #cases}, which gives each case a fresh fixture.</li>
+ * </ul>
+ */
 class FormResourceAuthorizationTest {
 
     private final UUID instanceId = UUID.randomUUID();
@@ -96,6 +111,44 @@ class FormResourceAuthorizationTest {
         verify(v1).list(instanceId);
         verify(v1, never()).get(any(), any());
         verifyNoInteractions(v2, userManager);
+    }
+
+    // the mocked access manager rejects the caller, and the form has no delegation, so nothing may be submitted
+    @Test
+    void deniedSubmitDoesNotSubmitForm() {
+        var denied = denyProcessAccess();
+
+        assertSame(denied, assertThrows(UnauthorizedException.class,
+                () -> resource.submit(instanceId, "approval", Map.<String, Object>of("decision", "APPROVE"))));
+
+        verify(v1, never()).submit(any(), any(), any(Map.class));
+        verify(v2, never()).submit(any(), any(), any(Map.class));
+    }
+
+    @Test
+    void deniedMultipartSubmitDoesNotSubmitForm() {
+        var denied = denyProcessAccess();
+        var data = mock(org.jboss.resteasy.plugins.providers.multipart.MultipartInput.class);
+
+        assertSame(denied, assertThrows(UnauthorizedException.class,
+                () -> resource.submit(instanceId, "approval", data)));
+
+        verify(v1, never()).submit(any(), any(), any(org.jboss.resteasy.plugins.providers.multipart.MultipartInput.class));
+        verify(v2, never()).submit(any(), any(), any(org.jboss.resteasy.plugins.providers.multipart.MultipartInput.class));
+        verify(data).close();
+    }
+
+    @Test
+    void authorizedSubmitDispatchesAfterAccessCheck() {
+        var expected = mock(FormSubmitResponse.class);
+        var payload = Map.<String, Object>of("decision", "APPROVE");
+        when(v1.submit(instanceId, "approval", payload)).thenReturn(expected);
+
+        assertSame(expected, resource.submit(instanceId, "approval", payload));
+
+        var order = inOrder(accessManager, v1);
+        order.verify(accessManager).assertAccess(instanceId, Collections.emptySet());
+        order.verify(v1).submit(instanceId, "approval", payload);
     }
 
     @Test
@@ -157,6 +210,8 @@ class FormResourceAuthorizationTest {
     }
 
     @Test
+    // process access is granted here (the mock does not throw), but the form-level check inside V1/V2 still
+    // applies and its error must reach the caller unchanged
     void formSpecificDenialIsPreservedAfterProcessAccess() {
         var denied = new UnauthorizedException("form-specific access denied");
         when(v1.get(instanceId, "approval")).thenThrow(denied);
@@ -173,6 +228,8 @@ class FormResourceAuthorizationTest {
                 FormResourceAuthorizationTest::realProcessAccessManagerRejectsCrossTenantUnrestrictedForms);
     }
 
+    // regression test for the reported issue: an outsider with no access to the project must not read a form
+    // that has no runAs restriction. Uses the real ProcessAccessManager, where the project reader check fails.
     void realProcessAccessManagerRejectsCrossTenantUnrestrictedForms(boolean runtimeV2) {
         var userId = UUID.randomUUID();
         var user = new UserEntry(userId, "outsider", null, null, null, null, null, null, false, null, false);
@@ -212,6 +269,8 @@ class FormResourceAuthorizationTest {
                 fixture.nonDelegatingFormsDoNotGrantReadAccess(c.runtimeV2(), c.runAs()));
     }
 
+    // runAs values that do not name a user or LDAP group (null, empty, unknown keys, empty lists, wrong key
+    // names) are not delegations, so they must not bypass the process access check
     void nonDelegatingFormsDoNotGrantReadAccess(boolean runtimeV2, Map<String, Object> runAs) {
         var denied = denyProcessAccess();
         forms(runtimeV2, List.of(form("approval", runAs)));
@@ -304,6 +363,9 @@ class FormResourceAuthorizationTest {
 
     void explicitMismatchesDenyAndPreserveFormSpecificErrors(boolean runtimeV2, Map<String, Object> runAs,
                                                            boolean ldapDenial) {
+        // the user is "delegate" and belongs only to LDAP group "Other". Each case configures a runAs that does
+        // not match, and the form-specific error (user vs LDAP message) must be what get() reports,
+        // while list() reports the original process access denial.
         bindUser("delegate");
         var denied = denyProcessAccess();
         when(userManager.getCurrentUserInfo()).thenReturn(UserInfoProvider.UserInfo.builder()
@@ -328,6 +390,7 @@ class FormResourceAuthorizationTest {
     }
 
     @Test
+    // a null UserInfo (e.g. the user is not an LDAP user) must be treated as "no groups", not as a match
     void missingLdapUserInfoDoesNotGrantDelegation() {
         bindUser("delegate");
         denyProcessAccess();
@@ -338,6 +401,8 @@ class FormResourceAuthorizationTest {
     }
 
     @Test
+    // only UnauthorizedException triggers the delegation fallback. A missing process must stay a 404
+    // and must not leak anything about the forms (hence no interaction with the state manager or V1/V2).
     void notFoundDoesNotFallBackToDelegationInspection() {
         var notFound = new ConcordApplicationException("not found", Response.Status.NOT_FOUND);
         doThrow(notFound).when(accessManager).assertAccess(instanceId, Collections.emptySet());
@@ -349,7 +414,13 @@ class FormResourceAuthorizationTest {
 
     @Test
     void invalidDelegationMetadataDoesNotBecomeAnAuthorizationSuccessOrSilentOmission() {
+        // the return value is not needed: this test never compares against the original denial. The call only
+        // forces the "no process access" path so that the code falls back to inspecting the forms' runAs
+        // metadata, which is what is being tested here.
         denyProcessAccess();
+        // "username: 123" is malformed (not a string or list), so evaluating the delegation fails. The failure
+        // must surface as an error, not be treated as "delegated" (grants access) or "not delegated" (the form
+        // silently disappears from the list).
         forms(false, List.of(form("approval", Map.of("username", 123))));
 
         assertThrows(RuntimeException.class, () -> resource.list(instanceId));
@@ -362,6 +433,8 @@ class FormResourceAuthorizationTest {
         return cases(Stream.of(false, true), FormResourceAuthorizationTest::delegatedReadsStillEnforceRuntimeFormAccess);
     }
 
+    // the fallback only decides whether the caller may reach V1/V2; their own runAs enforcement still runs
+    // afterwards and its denial must not be swallowed
     void delegatedReadsStillEnforceRuntimeFormAccess(boolean runtimeV2) {
         bindUser("delegate");
         denyProcessAccess();
@@ -430,6 +503,8 @@ class FormResourceAuthorizationTest {
                 FormResourceAuthorizationTest::realProjectlessNonReaderCanReadOnlyExplicitDelegations);
     }
 
+    // a process without a project has no project reader check to fall back on. A non-initiator can then only
+    // see forms that name them, and not the unrestricted "public" form.
     void realProjectlessNonReaderCanReadOnlyExplicitDelegations(boolean runtimeV2) {
         bindUser("delegate");
         var entry = mock(ProcessEntry.class);
@@ -454,12 +529,14 @@ class FormResourceAuthorizationTest {
         verifyNoInteractions(projectAccessManager);
     }
 
+    /** Makes the mocked process access check fail. Returns the exception so tests can assert it is rethrown as is. */
     private UnauthorizedException denyProcessAccess() {
         var denied = new UnauthorizedException("no process access");
         doThrow(denied).when(accessManager).assertAccess(instanceId, Collections.emptySet());
         return denied;
     }
 
+    /** Sets up the runtime (V2 if the forms directory exists in the process state) and the forms it lists. */
     private void forms(boolean runtimeV2, List<FormListEntry> forms) {
         when(stateManager.exists(PartialProcessKey.from(instanceId), formsPath)).thenReturn(runtimeV2);
         if (runtimeV2) {
@@ -473,6 +550,7 @@ class FormResourceAuthorizationTest {
         return new FormListEntry(name, false, false, runAs);
     }
 
+    /** Binds a fake current user to the thread (the code under test reads it via UserPrincipal). Returns its id. */
     private static UUID bindUser(String username) {
         var userId = UUID.randomUUID();
         var user = new UserEntry(userId, username, null, null, null, null, null, null, false, null, false);
@@ -486,6 +564,7 @@ class FormResourceAuthorizationTest {
     private record DelegationCase(boolean runtimeV2, Map<String, Object> runAs, boolean ldapDenial) {
     }
 
+    /** Runs the test once per input with a fresh instance, because the mocks and bound user are per instance. */
     private static <T> Stream<DynamicTest> cases(Stream<T> inputs, BiConsumer<FormResourceAuthorizationTest, T> test) {
         return inputs.map(input -> DynamicTest.dynamicTest(String.valueOf(input), () -> {
             var fixture = new FormResourceAuthorizationTest();

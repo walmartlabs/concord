@@ -100,17 +100,7 @@ public class FormResource implements Resource {
     public FormInstanceEntry get(@PathParam("processInstanceId") UUID processInstanceId,
                                  @PathParam("formName") String formName) {
 
-        try {
-            processAccessManager.assertAccess(processInstanceId, Set.of());
-        } catch (UnauthorizedException denied) {
-            FormListEntry form = listForms(processInstanceId).stream()
-                    .filter(f -> formName.equals(f.getName()))
-                    .findFirst()
-                    .orElse(null);
-            if (form == null || !formAccessManager.assertExplicitFormAccess(formName, form.getRunAs())) {
-                throw denied;
-            }
-        }
+        assertFormAccess(processInstanceId, formName);
 
         if (isV2(processInstanceId)) {
             return formResourceV2.get(processInstanceId, formName);
@@ -130,6 +120,8 @@ public class FormResource implements Resource {
     public FormSubmitResponse submit(@PathParam("processInstanceId") UUID processInstanceId,
                                      @PathParam("formName") String formName,
                                      Map<String, Object> data) {
+
+        assertFormAccess(processInstanceId, formName);
 
         if (isV2(processInstanceId)) {
             return formResourceV2.submit(processInstanceId, formName, data);
@@ -153,6 +145,8 @@ public class FormResource implements Resource {
                                      @Parameter(schema = @Schema(type = "object", implementation = Object.class)) MultipartInput data) {
 
         try {
+            assertFormAccess(processInstanceId, formName);
+
             if (isV2(processInstanceId)) {
                 return formResourceV2.submit(processInstanceId, formName, data);
             } else {
@@ -168,6 +162,23 @@ public class FormResource implements Resource {
                 Constants.Files.JOB_STATE_DIR_NAME,
                 Constants.Files.JOB_FORMS_V2_DIR_NAME);
         return stateManager.exists(PartialProcessKey.from(processInstanceId), resource);
+    }
+
+    /**
+     * Allows process readers or users explicitly delegated through the form's {@code runAs}.
+     */
+    private void assertFormAccess(UUID processInstanceId, String formName) {
+        try {
+            processAccessManager.assertAccess(processInstanceId, Set.of());
+        } catch (UnauthorizedException denied) {
+            FormListEntry form = listForms(processInstanceId).stream()
+                    .filter(f -> formName.equals(f.getName()))
+                    .findFirst()
+                    .orElse(null);
+            if (form == null || !formAccessManager.assertExplicitFormAccess(formName, form.getRunAs())) {
+                throw denied;
+            }
+        }
     }
 
     private boolean isExplicitlyDelegated(FormListEntry form) {
