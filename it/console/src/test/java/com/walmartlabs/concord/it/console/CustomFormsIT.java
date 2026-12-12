@@ -21,13 +21,21 @@ package com.walmartlabs.concord.it.console;
  */
 
 import com.walmartlabs.concord.client2.*;
+import com.walmartlabs.concord.client2.impl.ContentType;
+import com.walmartlabs.concord.client2.impl.RequestBody;
 import com.walmartlabs.concord.it.common.ITUtils;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.extension.RegisterExtension;
 import org.openqa.selenium.By;
+import org.openqa.selenium.JavascriptExecutor;
 import org.openqa.selenium.WebElement;
+import org.openqa.selenium.support.ui.WebDriverWait;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.time.Duration;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -38,6 +46,7 @@ import static com.walmartlabs.concord.it.common.ServerClient.*;
 import static com.walmartlabs.concord.it.console.Utils.DEFAULT_TEST_TIMEOUT;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The Console must be running in Docker, i.e. API redirects must be correctly working.
@@ -119,5 +128,80 @@ public class CustomFormsIT {
 
         byte[] ab = serverRule.getLog(pir.getInstanceId());
         assertLog(".*uploaded contents: \\{hello=world\\}.*", ab);
+    }
+
+    @Test
+    public void testCustomFormLoadsOrganizationFile() throws Exception {
+        ApiClient client = serverRule.getClient();
+
+        String orgName = "org_" + ITUtils.randomString();
+        new OrganizationsApi(client).createOrUpdateOrg(new OrganizationEntry().name(orgName));
+
+        String filePath = "forms/testForm/logo.svg";
+        String fileUrl = "/api/v1/org/" + orgName + "/formfiles/" + filePath;
+        byte[] svg = """
+                        <svg xmlns="http://www.w3.org/2000/svg" width="32" height="32">
+                          <rect width="32" height="32" fill="#36c"/>
+                        </svg>
+                        """.getBytes(StandardCharsets.UTF_8);
+        new CustomFormFilesApi(client).uploadCustomFormFile(orgName, filePath, "PUBLIC",
+                Map.of("file", RequestBody.create(ContentType.create("image/svg+xml"), svg)));
+
+        Path repoDir = ITUtils.createTempDir();
+        Files.writeString(repoDir.resolve("concord.yml"), """
+                flows:
+                  default:
+                    - form: testForm
+                      values:
+                        logoUrl: "${logoUrl}"
+
+                forms:
+                  testForm:
+                    - logoUrl: { type: "string" }
+                """);
+        Path formDir = repoDir.resolve("forms/testForm");
+        Files.createDirectories(formDir);
+        Files.writeString(formDir.resolve("index.html"), """
+                <!doctype html>
+                <html>
+                <head><script src="data.js"></script></head>
+                <body>
+                <img id="organizationLogo" alt="Organization logo">
+                <script>
+                  document.getElementById("organizationLogo").src = data.values.logoUrl;
+                </script>
+                </body>
+                </html>
+                """);
+        String repoUrl = ITUtils.createGitRepo(repoDir);
+
+        String projectName = "project_" + ITUtils.randomString();
+        new ProjectsApi(client).createOrUpdateProject(orgName, new ProjectEntry()
+                .name(projectName)
+                .repositories(Collections.singletonMap("test", new RepositoryEntry()
+                        .url(repoUrl)
+                        .branch("master"))));
+
+        consoleRule.login(Concord.ADMIN_API_KEY);
+
+        Map<String, Object> input = new HashMap<>();
+        input.put("org", orgName);
+        input.put("project", projectName);
+        input.put("repo", "test");
+        input.put("arguments.logoUrl", fileUrl);
+
+        StartProcessResponse response = serverRule.start(input);
+        assertNotNull(response.getInstanceId());
+        waitForStatus(client, response.getInstanceId(), ProcessEntry.StatusEnum.SUSPENDED);
+
+        consoleRule.navigateToRelative("/#/process/" + response.getInstanceId() + "/wizard");
+        WebElement logo = consoleRule.waitFor(By.id("organizationLogo"));
+        assertTrue(logo.getAttribute("src").endsWith(fileUrl),
+                "image URL should include the organization and file path");
+
+        new WebDriverWait(consoleRule.getDriver(), Duration.ofSeconds(10)).until(driver ->
+                (Boolean) ((JavascriptExecutor) driver).executeScript(
+                        "const image = document.getElementById('organizationLogo'); " +
+                                "return image.complete && image.naturalWidth > 0;"));
     }
 }
