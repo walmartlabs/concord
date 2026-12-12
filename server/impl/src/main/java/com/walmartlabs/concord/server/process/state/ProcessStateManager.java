@@ -29,6 +29,7 @@ import com.walmartlabs.concord.policyengine.CheckResult;
 import com.walmartlabs.concord.policyengine.PolicyEngine;
 import com.walmartlabs.concord.policyengine.StatePolicy;
 import com.walmartlabs.concord.policyengine.StateRule;
+import com.walmartlabs.concord.sdk.Constants;
 import com.walmartlabs.concord.server.cfg.ProcessConfiguration;
 import com.walmartlabs.concord.server.cfg.SecretStoreConfiguration;
 import com.walmartlabs.concord.server.policy.PolicyException;
@@ -72,6 +73,8 @@ import static com.walmartlabs.concord.server.jooq.tables.Projects.PROJECTS;
 import static org.jooq.impl.DSL.*;
 
 public class ProcessStateManager extends AbstractDao {
+
+    public static final String POLICY_FILE_PATH = path(Constants.Files.CONCORD_SYSTEM_DIR_NAME, Constants.Files.POLICY_FILE_NAME);
 
     private static final Logger log = LoggerFactory.getLogger(ProcessStateManager.class);
 
@@ -352,16 +355,20 @@ public class ProcessStateManager extends AbstractDao {
     }
 
     private void doImportPath(DSLContext tx, ProcessStateTable table, ProcessKey processKey, String path, Path src, BiFunction<Path, BasicFileAttributes, Boolean> filter) {
-        PolicyEngine policyEngine = assertPolicy(tx, processKey, src, filter);
-
         String prefix = fixPath(path);
+        // Policies are generated at download time, including for states created by older servers.
+        // Compare the exact item path that would be stored, so the filter and the stored value can't diverge.
+        BiFunction<Path, BasicFileAttributes, Boolean> importFilter = (file, attrs) ->
+                !POLICY_FILE_PATH.equals(toItemPath(prefix, src.relativize(file)))
+                        && filter.apply(file, attrs);
+        PolicyEngine policyEngine = assertPolicy(tx, processKey, src, importFilter);
 
         List<BatchItem> batch = new ArrayList<>();
         try {
             Files.walkFileTree(src, new SimpleFileVisitor<Path>() {
                 @Override
                 public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
-                    if (!filter.apply(file, attrs)) {
+                    if (Boolean.FALSE.equals(importFilter.apply(file, attrs))) {
                         return FileVisitResult.CONTINUE;
                     }
 
@@ -374,10 +381,7 @@ public class ProcessStateManager extends AbstractDao {
                                 " This is most likely a bug.");
                     }
 
-                    String n = p.toString();
-                    if (prefix != null) {
-                        n = prefix + n;
-                    }
+                    String n = toItemPath(prefix, p);
 
                     Set<PosixFilePermission> permissions = Files.getPosixFilePermissions(file);
                     int unixMode = Posix.unixMode(permissions);
@@ -663,6 +667,19 @@ public class ProcessStateManager extends AbstractDao {
         }
 
         return p;
+    }
+
+    /**
+     * Converts a path relative to the import root into a {@code ITEM_PATH} value:
+     * normalized, {@code /}-separated regardless of the platform, with the optional prefix prepended.
+     */
+    static String toItemPath(String prefix, Path relative) {
+        return toItemPath(prefix, relative.normalize().toString(), relative.getFileSystem().getSeparator());
+    }
+
+    static String toItemPath(String prefix, String relative, String separator) {
+        String n = PATH_SEPARATOR.equals(separator) ? relative : relative.replace(separator, PATH_SEPARATOR);
+        return prefix != null ? prefix + n : n;
     }
 
     private static String relativize(String parent, String child) {
