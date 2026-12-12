@@ -88,4 +88,45 @@ public class JsonStoreIT extends AbstractTest {
         Map<String, Object> m = (Map<String, Object>) test;
         assertEquals(m.get("x"), "1");
     }
+
+    /**
+     * Tests the query methods of the 'jsonStore' plugin.
+     */
+    @Test
+    public void testQueries() throws Exception {
+        ApiClient apiClient = concord.apiClient();
+
+        String orgName = "org_" + randomString();
+        OrganizationsApi orgApi = new OrganizationsApi(apiClient);
+        orgApi.createOrUpdateOrg(new OrganizationEntry().name(orgName));
+
+        String projectName = "project_" + randomString();
+        ProjectsApi projectsApi = new ProjectsApi(apiClient);
+        projectsApi.createOrUpdateProject(orgName, new ProjectEntry()
+                .name(projectName)
+                .rawPayloadMode(ProjectEntry.RawPayloadModeEnum.OWNERS));
+
+        String storeName = "store_" + randomString();
+
+        // ---
+
+        Payload payload = new Payload()
+                .org(orgName)
+                .project(projectName)
+                .archive(resource("jsonStoreQuery"))
+                .arg("storeName", storeName);
+
+        ConcordProcess proc = concord.processes().start(payload);
+
+        expectStatus(proc, ProcessEntry.StatusEnum.FINISHED);
+
+        proc.assertLog(".*all items: 2.*");
+        proc.assertLog(".*filtered items: 1, kind=y.*");
+        proc.assertLog(".*no items: 0.*");
+
+        // ---
+
+        JsonStoreQueryEntry query = new JsonStoreQueryApi(apiClient).getJsonStoreQuery(orgName, storeName, "myQuery");
+        assertEquals("select item_data from json_store_data where item_data @> ?::jsonb", query.getText());
+    }
 }
