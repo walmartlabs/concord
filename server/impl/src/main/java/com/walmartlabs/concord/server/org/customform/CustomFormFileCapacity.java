@@ -20,5 +20,5 @@ package com.walmartlabs.concord.server.org.customform;
  * =====
  */
 
-public record CustomFormFileCapacity(long size, long maxSize) {
+public record CustomFormFileCapacity(long size, long maxSize, long fileCount, long maxFiles) {
 }
