@@ -30,7 +30,9 @@
 - client2: remove the temporary OpenAPI migration test
 ([#1438](https://github.com/walmartlabs/concord/pull/1438));
 - it/server: migrate to osixia/openldap 2.x
-([#1451](https://github.com/walmartlabs/concord/pull/1451)).
+([#1451](https://github.com/walmartlabs/concord/pull/1451));
+- ci: run integration tests in parallel jobs and cache Maven artifacts
+([#1460](https://github.com/walmartlabs/concord/pull/1460)).
 
 ### Breaking
 
