@@ -39,14 +39,14 @@
 ### Breaking
 
 - server: restrict LDAP lookups to the configured search base
-([#1461](https://github.com/walmartlabs/concord/pull/1461)).
+([#1461](https://github.com/walmartlabs/concord/pull/1461));
     - LDAP principals (for example, by DN) outside the `searchBase` in the
       server configuration are no longer resolved. If your users or groups
       live outside that base, widen `searchBase` to a common ancestor that
       contains them before upgrading.
     - DN lookups now match only the exact entry, not its subtree.
 - server: enforce project scope for cron runAs secrets
-([#1443](https://github.com/walmartlabs/concord/pull/1443)).
+([#1443](https://github.com/walmartlabs/concord/pull/1443));
     - A cron trigger's `runAs` secret must list the trigger's project in its
       projects. Secrets that were not explicitly scoped to the project no
       longer work. Before upgrading, add the project to the secret's scope.
