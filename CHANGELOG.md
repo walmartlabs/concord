@@ -1,6 +1,6 @@
 # Change Log
 
-## [2.48.0] - TBD
+## [2.48.0] - 2026-12-15
 
 ### Added
 
@@ -32,7 +32,9 @@
 - it/server: migrate to osixia/openldap 2.x
 ([#1451](https://github.com/walmartlabs/concord/pull/1451));
 - ci: run integration tests in parallel jobs and cache Maven artifacts
-([#1460](https://github.com/walmartlabs/concord/pull/1460)).
+([#1460](https://github.com/walmartlabs/concord/pull/1460));
+- server: filter process checkpoint restore files based on filename
+([#1459](https://github.com/walmartlabs/concord/pull/1459)).
 
 ### Breaking
 
@@ -43,6 +45,17 @@
       live outside that base, widen `searchBase` to a common ancestor that
       contains them before upgrading.
     - DN lookups now match only the exact entry, not its subtree.
+- server: enforce project scope for cron runAs secrets
+([#1443](https://github.com/walmartlabs/concord/pull/1443)).
+    - A cron trigger's `runAs` secret must list the trigger's project in its
+      projects. Secrets that were not explicitly scoped to the project no
+      longer work. Before upgrading, add the project to the secret's scope.
+- server: assert read access to secrets in private organizations
+([#1442](https://github.com/walmartlabs/concord/pull/1442)).
+    - Reading secrets in a private organization now requires organization
+      membership, ownership, or a privileged role. Users with only
+      resource-level access who are not members will lose access. Before
+      upgrading, add those users to the organization.
 
 
 
