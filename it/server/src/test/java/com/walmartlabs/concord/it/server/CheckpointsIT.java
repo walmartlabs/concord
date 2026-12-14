@@ -25,10 +25,18 @@ import com.walmartlabs.concord.client2.*;
 import com.walmartlabs.concord.sdk.Constants;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static com.walmartlabs.concord.it.common.ITUtils.archive;
 import static com.walmartlabs.concord.it.common.ServerClient.*;
@@ -111,6 +119,69 @@ public class CheckpointsIT extends AbstractServerIT {
         ab = getLog(pir.getInstanceId());
         assertLog(".*aaa before.*", ab);
         assertLog(".*bbb after.*", 2, ab);
+    }
+
+    @Test
+    public void testRestoreDoesNotOverwriteIdentityFile() throws Exception {
+        // run as a plain user with no roles, matching the reported attack
+        String username = "idforge_" + randomString();
+        new UsersApi(getApiClient()).createOrUpdateUser(new CreateUserRequest()
+                .username(username)
+                .type(CreateUserRequest.TypeEnum.LOCAL));
+        CreateApiKeyResponse apiKey = new ApiKeysApi(getApiClient())
+                .createUserApiKey(new CreateApiKeyRequest().username(username));
+        setApiKey(apiKey.getKey());
+
+        try {
+            byte[] forgedIdentity = "forged-identity".getBytes(StandardCharsets.UTF_8);
+
+            byte[] payload = archive(CheckpointsIT.class.getResource("oneCheckpoint").toURI());
+            StartProcessResponse spr = start(payload);
+            ProcessEntry pir = waitForCompletion(getApiClient(), spr.getInstanceId());
+            UUID instanceId = pir.getInstanceId();
+
+            ProcessApi processApi = new ProcessApi(getApiClient());
+            byte[] genuineIdentity = readStateFile(processApi, instanceId, ".concord/current_user");
+
+            // upload a checkpoint whose zip carries a forged identity file
+            Path checkpointZip = Files.createTempFile("forged-checkpoint", ".zip");
+            try {
+                writeZip(checkpointZip, ".concord/current_user", forgedIdentity);
+
+                new CheckpointApi(getApiClient()).uploadCheckpoint(instanceId, ImmutableMap.<String, Object>of(
+                        "id", UUID.randomUUID(),
+                        "correlationId", UUID.randomUUID(),
+                        "name", "forged",
+                        "data", checkpointZip));
+            } finally {
+                Files.deleteIfExists(checkpointZip);
+            }
+
+            // restore it and wait for the process to run again
+            new CheckpointV2Api(getApiClient()).processCheckpoint(instanceId, "forged", "restore");
+            waitForCompletion(getApiClient(), instanceId);
+
+            byte[] identityAfterRestore = readStateFile(processApi, instanceId, ".concord/current_user");
+            assertFalse(Arrays.equals(forgedIdentity, identityAfterRestore),
+                    "forged identity was written to .concord/current_user during restore");
+            assertArrayEquals(genuineIdentity, identityAfterRestore);
+        } finally {
+            resetApiKey();
+        }
+    }
+
+    private static byte[] readStateFile(ProcessApi processApi, UUID instanceId, String name) throws Exception {
+        try (InputStream in = processApi.downloadStateFile(instanceId, name)) {
+            return in.readAllBytes();
+        }
+    }
+
+    private static void writeZip(Path target, String entryName, byte[] content) throws IOException {
+        try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(target))) {
+            zos.putNextEntry(new ZipEntry(entryName));
+            zos.write(content);
+            zos.closeEntry();
+        }
     }
 
     @Test
