@@ -589,6 +589,16 @@ public class YamlErrorParserTest extends AbstractParserTest {
     }
 
     @Test
+    public void test137_1() throws Exception {
+        String msg = "(037_1.yml): Error @ n/a. 'useInitiator' and 'runAs' are mutually exclusive in github triggers\n" +
+                "\twhile processing steps:\n" +
+                "\t'github' @ line: 2, col: 5\n" +
+                "\t\t'triggers' @ line: 1, col: 1";
+
+        assertErrorMessage("errors/triggers/037_1.yml", msg);
+    }
+
+    @Test
     public void test137() throws Exception {
         String msg = "(037.yml): Error @ n/a. One of mandatory parameters 'group, groupBy' not found\n" +
                 "\twhile processing steps:\n" +

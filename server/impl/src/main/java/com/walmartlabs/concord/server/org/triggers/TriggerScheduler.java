@@ -25,7 +25,6 @@ import com.walmartlabs.concord.policyengine.CheckResult;
 import com.walmartlabs.concord.policyengine.CronTriggerRule;
 import com.walmartlabs.concord.policyengine.PolicyEngine;
 import com.walmartlabs.concord.sdk.Constants;
-import com.walmartlabs.concord.sdk.MapUtils;
 import com.walmartlabs.concord.server.audit.ActionSource;
 import com.walmartlabs.concord.server.audit.AuditAction;
 import com.walmartlabs.concord.server.audit.AuditLog;
@@ -58,7 +57,7 @@ public class TriggerScheduler implements ScheduledTask {
 
     private static final String DEFAULT_POLICY_MESSAGE = "process start interval can''t be less then {2}";
 
-    private static final Initiator CRON = Initiator.of(UUID.fromString("1f9ae527-e7ab-42c0-b0e5-0092f9285f22"), "cron");
+    private static final Initiator CRON = Initiator.of(TriggerRunAs.SYSTEM_USER_ID, "cron");
 
     private static final String EVENT_SOURCE = "cron";
 
@@ -228,7 +227,7 @@ public class TriggerScheduler implements ScheduledTask {
     }
 
     private Initiator getInitiator(TriggerEntry t) throws Exception {
-        TriggerRunAs runAs = getRunAs(t);
+        TriggerRunAs runAs = TriggerUtils.getRunAs(t);
         if (runAs == null) {
             return CRON;
         }
@@ -250,10 +249,6 @@ public class TriggerScheduler implements ScheduledTask {
 
     private boolean isDisabled(String eventName) {
         return triggerCfg.isDisableAll() || triggerCfg.getDisabled().contains(eventName);
-    }
-
-    private static TriggerRunAs getRunAs(TriggerEntry t) {
-        return TriggerRunAs.from(MapUtils.getMap(t.getCfg(), "runAs", Collections.emptyMap()));
     }
 
     private static Map<String, Object> makeEvent(OffsetDateTime fireAt, TriggerEntry t) {

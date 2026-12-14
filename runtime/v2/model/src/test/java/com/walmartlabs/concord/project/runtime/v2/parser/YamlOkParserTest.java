@@ -381,6 +381,7 @@ public class YamlOkParserTest extends AbstractParserTest {
 
         t = triggers.get(1);
         assertEquals("github", t.name());
+        assertEquals(Collections.singletonMap("withSecret", "gh-secret"), t.configuration().get("runAs"));
 
         t = triggers.get(2);
         assertEquals("cron", t.name());

@@ -59,6 +59,12 @@ public interface TriggerMixIn extends Trigger {
         }
     }
 
+    interface RunAs {
+
+        @JsonProperty(value = "withSecret", required = true)
+        String withSecret();
+    }
+
     @JsonTypeName("CronTrigger")
     interface CronTriggerMixIn extends TriggerMixIn {
 
@@ -79,12 +85,6 @@ public interface TriggerMixIn extends Trigger {
             @JsonProperty("runAs")
             RunAs runAs();
         }
-
-        interface RunAs {
-
-            @JsonProperty(value = "withSecret", required = true)
-            String withSecret();
-        }
     }
 
     @JsonTypeName("GithubTrigger")
@@ -101,6 +101,9 @@ public interface TriggerMixIn extends Trigger {
 
             @JsonProperty("useInitiator")
             Boolean useInitiator();
+
+            @JsonProperty("runAs")
+            RunAs runAs();
 
             @JsonProperty("useEventCommitId")
             Boolean useEventCommitId();

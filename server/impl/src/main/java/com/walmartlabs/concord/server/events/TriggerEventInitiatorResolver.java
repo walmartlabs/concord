@@ -20,14 +20,40 @@ package com.walmartlabs.concord.server.events;
  * =====
  */
 
+import com.walmartlabs.concord.server.org.secret.SecretManager;
 import com.walmartlabs.concord.server.org.triggers.TriggerEntry;
+import com.walmartlabs.concord.server.org.triggers.TriggerRunAs;
 import com.walmartlabs.concord.server.org.triggers.TriggerUtils;
 import com.walmartlabs.concord.server.security.UserPrincipal;
+import com.walmartlabs.concord.server.security.UserSecurityContext;
+import com.walmartlabs.concord.server.security.apikey.ApiKeyEntry;
 import com.walmartlabs.concord.server.user.UserEntry;
+import com.walmartlabs.concord.server.user.UserManager;
+
+import javax.inject.Inject;
 
 public class TriggerEventInitiatorResolver {
 
-    public UserEntry resolve(TriggerEntry trigger, Event event) {
+    private final SecretManager secretManager;
+    private final UserManager userManager;
+    private final UserSecurityContext userSecurityContext;
+
+    @Inject
+    public TriggerEventInitiatorResolver(SecretManager secretManager,
+                                         UserManager userManager,
+                                         UserSecurityContext userSecurityContext) {
+
+        this.secretManager = secretManager;
+        this.userManager = userManager;
+        this.userSecurityContext = userSecurityContext;
+    }
+
+    public UserEntry resolve(TriggerEntry trigger, Event event) throws Exception {
+        TriggerRunAs runAs = TriggerUtils.getRunAs(trigger);
+        if (runAs != null) {
+            return resolveRunAs(trigger, runAs);
+        }
+
         boolean useInitiator = TriggerUtils.isUseInitiator(trigger);
         if (useInitiator) {
             UserEntry initiator = event.initiator().get();
@@ -37,5 +63,19 @@ public class TriggerEventInitiatorResolver {
         }
 
         return UserPrincipal.assertCurrent().getUser();
+    }
+
+    private UserEntry resolveRunAs(TriggerEntry trigger, TriggerRunAs runAs) throws Exception {
+        ApiKeyEntry apiKey = userSecurityContext.runAs(TriggerRunAs.SYSTEM_USER_ID, () ->
+                secretManager.assertApiKey(trigger.getProjectId(), trigger.getOrgId(), runAs.secretName(), null));
+
+        UserEntry u = userManager.get(apiKey.getUserId()).orElse(null);
+        if (u == null) {
+            throw new IllegalStateException("Can't find user with API token from secret '" + runAs.secretName() + "'");
+        }
+        if (u.isDisabled()) {
+            throw new IllegalStateException("User '" + u.getName() + "' (" + u.getId() + ") disabled");
+        }
+        return u;
     }
 }

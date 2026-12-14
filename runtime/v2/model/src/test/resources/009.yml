@@ -15,7 +15,8 @@ triggers:
 
   - github:
       version: 2
-      useInitiator: true
+      runAs:
+        withSecret: "gh-secret"
       entryPoint: onPush2
       conditions:
         type: push2
