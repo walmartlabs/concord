@@ -32,4 +32,29 @@
                                  referencedColumnNames="USER_ID"
                                  onDelete="SET NULL"/>
     </changeSet>
+
+    <changeSet id="2480001" author="benjamin.broadaway@walmart.com">
+        <createTable tableName="ORG_CUSTOM_FORM_TEAM_ACCESS">
+            <column name="ORG_ID" type="uuid"><constraints nullable="false"/></column>
+            <column name="FILE_PATH" type="varchar(1024)"><constraints nullable="false"/></column>
+            <column name="TEAM_ID" type="uuid"><constraints nullable="false"/></column>
+            <column name="ACCESS_LEVEL" type="varchar(16)"><constraints nullable="false"/></column>
+        </createTable>
+
+        <addPrimaryKey tableName="ORG_CUSTOM_FORM_TEAM_ACCESS"
+                       columnNames="ORG_ID,FILE_PATH,TEAM_ID"
+                       constraintName="PK_ORG_CUSTOM_FORM_TEAM_ACCESS"/>
+        <addForeignKeyConstraint baseTableName="ORG_CUSTOM_FORM_TEAM_ACCESS"
+                                 baseColumnNames="ORG_ID,FILE_PATH"
+                                 constraintName="FK_ORG_CUSTOM_FORM_TEAM_ACCESS_FILE"
+                                 referencedTableName="ORG_CUSTOM_FORM_FILES"
+                                 referencedColumnNames="ORG_ID,FILE_PATH"
+                                 onDelete="CASCADE"/>
+        <addForeignKeyConstraint baseTableName="ORG_CUSTOM_FORM_TEAM_ACCESS"
+                                 baseColumnNames="TEAM_ID"
+                                 constraintName="FK_ORG_CUSTOM_FORM_TEAM_ACCESS_TEAM"
+                                 referencedTableName="TEAMS"
+                                 referencedColumnNames="TEAM_ID"
+                                 onDelete="CASCADE"/>
+    </changeSet>
 </databaseChangeLog>

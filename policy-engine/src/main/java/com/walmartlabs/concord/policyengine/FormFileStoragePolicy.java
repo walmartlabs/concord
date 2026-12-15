@@ -25,20 +25,31 @@ import java.util.Optional;
 public class FormFileStoragePolicy {
 
     public static final long DEFAULT_MAX_SIZE_IN_BYTES = 5L * 1024L * 1024L;
+    public static final long DEFAULT_MAX_FILES = 100L;
+
     private final FormFileStorageRule rule;
     private final long maxSizeInBytes;
+    private final long maxFiles;
 
     public FormFileStoragePolicy(FormFileStorageRule rule) {
         this.maxSizeInBytes = Optional.ofNullable(rule)
                 .map(FormFileStorageRule::maxSizeInBytes)
                 .orElse(DEFAULT_MAX_SIZE_IN_BYTES);
+        this.maxFiles = Optional.ofNullable(rule)
+                .map(FormFileStorageRule::maxFiles)
+                .orElse(DEFAULT_MAX_FILES);
         this.rule = FormFileStorageRule.of(
                 rule != null ? rule.msg() : null,
-                maxSizeInBytes);
+                maxSizeInBytes,
+                maxFiles);
     }
 
     public long getMaxSizeInBytes() {
         return maxSizeInBytes;
+    }
+
+    public long getMaxFiles() {
+        return maxFiles;
     }
 
     public CheckResult<FormFileStorageRule, Long> checkSize(long size) {
@@ -48,4 +59,10 @@ public class FormFileStoragePolicy {
         return CheckResult.success();
     }
 
+    public CheckResult<FormFileStorageRule, Long> checkFileCount(long count) {
+        if (count > getMaxFiles()) {
+            return CheckResult.error(new CheckResult.Item<>(rule, count));
+        }
+        return CheckResult.success();
+    }
 }
