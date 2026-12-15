@@ -332,6 +332,22 @@ public class PolicyEngineRulesTest {
         assertEquals(2, ((Map<?,?>)r.defaultProcessCfg().get("defaultTaskVariables")).size());
     }
 
+    @Test
+    public void deserializeCustomFormStorageLimit() throws Exception {
+        PolicyEngineRules rules = om.readValue(
+                "{\"formFileStorage\":{\"maxSizeInBytes\":10485760,\"maxFiles\":25}}", PolicyEngineRules.class);
+
+        assertNotNull(rules.formFileStorageRule());
+        assertEquals(10L * 1024L * 1024L, rules.formFileStorageRule().maxSizeInBytes().longValue());
+        assertEquals(25L, rules.formFileStorageRule().maxFiles().longValue());
+        var policy = new PolicyEngine(rules).getFormFileStoragePolicy();
+        assertEquals(10L * 1024L * 1024L, policy.getMaxSizeInBytes());
+        assertEquals(25L, policy.getMaxFiles());
+        var serialized = om.readTree(om.writeValueAsString(rules));
+        assertTrue(serialized.has("formFileStorage"));
+        assertFalse(serialized.has("customForm"));
+    }
+
     private static InputStream resource(String name) {
         InputStream r = PolicyEngineRulesTest.class.getResourceAsStream(name);
         assertNotNull(r);
