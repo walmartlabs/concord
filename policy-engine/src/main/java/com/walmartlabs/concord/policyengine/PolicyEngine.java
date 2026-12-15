@@ -34,6 +34,7 @@ public class PolicyEngine {
     private final TaskPolicy taskPolicy;
     private final WorkspacePolicy workspacePolicy;
     private final AttachmentsPolicy attachmentsPolicy;
+    private final FormFileStoragePolicy formFileStoragePolicy;
     private final ContainerPolicy containerPolicy;
     private final ConcurrentProcessPolicy concurrentProcessPolicy;
     private final ForkDepthPolicy forkDepthPolicy;
@@ -68,6 +69,7 @@ public class PolicyEngine {
         this.taskPolicy = new TaskPolicy(rules.taskRules());
         this.workspacePolicy = new WorkspacePolicy(rules.workspaceRule());
         this.attachmentsPolicy = new AttachmentsPolicy(rules.attachmentsRule());
+        this.formFileStoragePolicy = new FormFileStoragePolicy(rules.formFileStorageRule());
         this.containerPolicy = new ContainerPolicy(rules.containerRules());
         this.rawPayloadPolicy = new RawPayloadPolicy(rules.rawPayloadRule());
 
@@ -115,6 +117,10 @@ public class PolicyEngine {
 
     public WorkspacePolicy getWorkspacePolicy() {
         return workspacePolicy;
+    }
+
+    public FormFileStoragePolicy getFormFileStoragePolicy() {
+        return formFileStoragePolicy;
     }
 
     public AttachmentsPolicy getAttachmentsPolicy() {

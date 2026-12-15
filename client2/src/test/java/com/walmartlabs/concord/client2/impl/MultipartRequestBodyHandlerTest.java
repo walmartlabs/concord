@@ -41,6 +41,7 @@ public class MultipartRequestBodyHandlerTest {
         data.put("string-field", "this stuff");
         data.put("byte[]-field", "byte array".getBytes());
         data.put("inputstream-field", new ByteArrayInputStream("my input stream".getBytes()));
+        data.put("typed-body-field", RequestBody.create(ContentType.create("image/svg+xml"), "svg".getBytes(StandardCharsets.UTF_8)));
         data.put("boolean-field", true);
         data.put("json-field", Collections.singletonMap("k", "v"));
         data.put("string[]-field", new String[] {"one", "two"});
@@ -73,6 +74,12 @@ public class MultipartRequestBodyHandlerTest {
             "Content-Type: application/octet-stream\r\n" +
             "\r\n" +
             "my input stream\r\n" +
+            "--e572b648-941a-4648-97ed-0e3c5350f0ad\r\n" +
+            "Content-Disposition: form-data; name=\"typed-body-field\"\r\n" +
+            "Content-Type: image/svg+xml\r\n" +
+            "Content-Length: 3\r\n" +
+            "\r\n" +
+            "svg\r\n" +
             "--e572b648-941a-4648-97ed-0e3c5350f0ad\r\n" +
             "Content-Disposition: form-data; name=\"boolean-field\"\r\n" +
             "Content-Type: text/plain; charset=utf-8\r\n" +
