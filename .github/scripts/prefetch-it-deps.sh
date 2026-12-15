@@ -80,3 +80,10 @@ printf '  %s\n' "${artifacts[@]}"
 # --fail-at-end: one unresolvable artifact must not stop the rest
 "${MVN[@]}" -f "${work}/pom.xml" --fail-at-end dependency:resolve \
   || echo "::warning::some dependencies could not be prefetched"
+
+# Version ranges (e.g. nimbus-jose-jwt:8.2.1 -> json-smart:[1.3.1,2.3]) need the artifact's maven-metadata.xml.
+# Maven stores the metadata it got from Central as maven-metadata-central.xml, which a file:// repository
+# (the ITs' /host/.m2/repository) doesn't serve. Publish it under the standard name, otherwise every
+# test process asks Central for it.
+find "${MAVEN_REPO_LOCAL}" -name 'maven-metadata-central.xml' -not -path '*/com/walmartlabs/concord/*' \
+  -exec sh -c 'for f; do cp -n "$f" "$(dirname "$f")/maven-metadata.xml"; done' _ {} +
