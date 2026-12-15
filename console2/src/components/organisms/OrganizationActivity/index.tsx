@@ -31,6 +31,7 @@ import {
 } from '../../organisms';
 
 import { NotFoundPage } from '../../pages';
+import CustomFormFilesActivity from '../../pages/CustomFormFilesPage/CustomFormFilesActivity';
 import StorageListActivity from '../../pages/JsonStorePage/StoreListActivity';
 import OrganizationSettings from './OrganizationSettings';
 import OrganizationProcesses from './OrganizationProcesses';
@@ -41,6 +42,7 @@ export type TabLink =
     | 'secret'
     | 'team'
     | 'jsonstore'
+    | 'formfiles'
     | 'settings'
     | 'audit'
     | null;
@@ -77,6 +79,10 @@ const OrganizationActivity = ({ activeTab, orgName, forceRefresh }: ExternalProp
                     <Icon name="database" />
                     <Link to={`${baseUrl}/jsonstore`}>JSON Stores</Link>
                 </Menu.Item>
+                <Menu.Item active={activeTab === 'formfiles'}>
+                    <Icon name="file alternate" />
+                    <Link to={`${baseUrl}/formfiles`}>Form Files</Link>
+                </Menu.Item>
                 <Menu.Item active={activeTab === 'settings'}>
                     <Icon name="setting" />
                     <Link to={`${baseUrl}/settings`}>Settings</Link>
@@ -110,6 +116,22 @@ const OrganizationActivity = ({ activeTab, orgName, forceRefresh }: ExternalProp
                 <Route
                     path="jsonstore"
                     element={<StorageListActivity orgName={orgName} forceRefresh={forceRefresh} />}
+                />
+                <Route
+                    path="formfiles"
+                    element={<CustomFormFilesActivity orgName={orgName} forceRefresh={forceRefresh} />}
+                />
+                <Route
+                    path="formfiles/files"
+                    element={<Navigate to={`${baseUrl}/formfiles`} replace={true} />}
+                />
+                <Route
+                    path="formfiles/access"
+                    element={<Navigate to={`${baseUrl}/formfiles`} replace={true} />}
+                />
+                <Route
+                    path="custom-forms/*"
+                    element={<Navigate to={`${baseUrl}/formfiles`} replace={true} />}
                 />
                 <Route
                     path="settings"
