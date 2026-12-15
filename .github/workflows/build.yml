@@ -41,6 +41,13 @@ jobs:
       MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
       # the Maven Wrapper installs Maven into the cached directory
       MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
+      # retry 429/503 from Maven Central with exponential backoff (ms)
+      MAVEN_OPTS: >-
+        -Daether.connector.http.retryHandler.count=8
+        -Daether.connector.http.retryHandler.interval=5000
+        -Daether.connector.http.retryHandler.intervalMax=120000
+        -Daether.connector.http.retryHandler.serviceUnavailable=429,503
+        -Daether.connector.http.connectionMaxTtl=30
 
     strategy:
       matrix:
@@ -102,6 +109,13 @@ jobs:
             -Djava.io.tmpdir="${WORK}" \
             -Pgha -Pdocker${{ matrix.extra_profiles }}
 
+      # The ITs resolve "mvn://" dependencies at runtime without the targetplatform BOM or the exclusions
+      # used by the build, so versions differ (e.g. nimbus-jose-jwt 8.2.1 vs 10.5). Resolve them the same
+      # way here so they end up in the cached repository that the ITs mount as /host/.m2.
+      - name: Prefetch IT runtime dependencies
+        continue-on-error: true
+        run: .github/scripts/prefetch-it-deps.sh
+
       - name: Export Docker images and Concord artifacts
         run: |
           set -o pipefail
@@ -147,6 +161,13 @@ jobs:
       MAVEN_REPO_LOCAL: ${{ github.workspace }}/tmp/.m2/repository
       # the Maven Wrapper installs Maven into the cached directory
       MAVEN_USER_HOME: ${{ github.workspace }}/tmp/.m2/repository/.mvnw
+      # retry 429/503 from Maven Central with exponential backoff (ms)
+      MAVEN_OPTS: >-
+        -Daether.connector.http.retryHandler.count=8
+        -Daether.connector.http.retryHandler.interval=5000
+        -Daether.connector.http.retryHandler.intervalMax=120000
+        -Daether.connector.http.retryHandler.serviceUnavailable=429,503
+        -Daether.connector.http.connectionMaxTtl=30
 
     strategy:
       matrix:
@@ -192,12 +213,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # per-suite cache seeded from the build job's cache, so each suite only downloads what it adds
       - name: Restore Maven cache
+        id: restore-maven-cache
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.MAVEN_REPO_LOCAL }}
-          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
+          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-it-${{ matrix.suite }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
           restore-keys: |
+            ${{ runner.os }}-maven-${{ matrix.cache_key }}-it-${{ matrix.suite }}-
+            ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
             ${{ runner.os }}-maven-${{ matrix.cache_key }}-
             ${{ runner.os }}-maven-
 
@@ -223,6 +248,17 @@ jobs:
             -Djava.io.tmpdir="${WORK}" \
             -Pgha -Pdocker -Pit${{ matrix.extra_profiles }} \
             -pl ${{ matrix.modules }}
+
+      - name: Remove local Concord artifacts from Maven cache
+        if: success()
+        run: find "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord" -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
+
+      - name: Save Maven cache
+        if: success() && steps.restore-maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
+        with:
+          path: ${{ env.MAVEN_REPO_LOCAL }}
+          key: ${{ steps.restore-maven-cache.outputs.cache-primary-key }}
 
       # the test JVMs of it/server run in parallel and their output is mixed in the job's log
       - name: Upload test reports
