@@ -114,6 +114,8 @@ jobs:
       # way here so they end up in the cached repository that the ITs mount as /host/.m2.
       - name: Prefetch IT runtime dependencies
         continue-on-error: true
+        # a best-effort optimization: never let it hold up the build
+        timeout-minutes: 10
         run: .github/scripts/prefetch-it-deps.sh
 
       - name: Export Docker images and Concord artifacts
