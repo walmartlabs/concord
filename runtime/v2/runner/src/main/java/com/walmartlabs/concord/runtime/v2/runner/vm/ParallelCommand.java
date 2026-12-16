@@ -30,7 +30,6 @@ import com.walmartlabs.concord.svm.*;
 
 import java.io.Serializable;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.stream.Collectors;
 
 public class ParallelCommand extends StepCommand<ParallelBlock> implements ElementEventProducer {
@@ -65,7 +64,7 @@ public class ParallelCommand extends StepCommand<ParallelBlock> implements Eleme
 
         Command outVarsCommand;
         if (!opts.outExpr().isEmpty()) {
-            Map<String, Object> accumulator = new ConcurrentHashMap<>();
+            Map<String, Object> accumulator = Collections.synchronizedMap(new HashMap<>());
             outVarsCommand = new CollectVariablesCommand(accumulator);
 
             frame.push(new EvalVariablesCommand(getStep(), accumulator, opts.outExpr(), frame));
