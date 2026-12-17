@@ -114,6 +114,25 @@ public class ProjectRepositoryManager {
         addAuditLog(project, result.prevEntry(), result.newEntry());
     }
 
+    /**
+     * Checks the repository entity policies for a list of repositories
+     *
+     * @param projectId the existing project's ID or {@code null} if the project is being created
+     */
+    public void checkPolicies(UUID orgId, String orgName, UUID projectId, String projectName, Collection<RepositoryEntry> repos) {
+        if (repos == null) {
+            return;
+        }
+
+        for (RepositoryEntry re : repos) {
+            UUID repoId = projectId != null ? repositoryDao.getId(projectId, re.getName()) : null;
+            SecretEntryV2 secret = assertSecret(orgId, re);
+
+            policyManager.checkEntity(orgId, projectId, EntityType.REPOSITORY, repoId == null ? EntityAction.CREATE : EntityAction.UPDATE,
+                    null, PolicyUtils.repositoryToMap(orgId, orgName, projectId, projectName, re, secret));
+        }
+    }
+
     public void replace(DSLContext tx, UUID orgId, UUID projectId, Collection<RepositoryEntry> repos, Map<String, ProcessDefinition> processDefinitions) {
         repositoryDao.deleteAll(tx, projectId);
 
