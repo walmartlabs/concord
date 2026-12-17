@@ -105,7 +105,7 @@ class ProcessPolicySnapshotTest {
         resource = new ProcessResource(mock(ProcessWaitManager.class), mock(ProcessManager.class),
                 mock(ProcessQueueDao.class), queueManager, mock(PayloadManager.class), stateManager,
                 mock(SecretStoreConfiguration.class), mock(EncryptedProjectValueManager.class),
-                mock(ProjectAccessManager.class), mock(ProcessKeyCache.class), objectMapper,
+                mock(ProjectAccessManager.class), mock(ProcessAccessManager.class), mock(ProcessKeyCache.class), objectMapper,
                 mock(ProcessConfiguration.class), mock(ProcessLogManager.class), mock(ProcessLogAccessManager.class),
                 mock(ProcessLogManager.class), policyManager, mock(UuidGenerator.class), mock(ZipService.class), null);
     }
