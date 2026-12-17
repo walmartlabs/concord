@@ -149,7 +149,7 @@ class ProcessCardSecurityTest {
         when(dao.hasGrant(cardId, userId)).thenReturn(true);
         manager.assertReadable(cardId);
         assertEquals(List.of(card), manager.listUserCards(userId));
-        doThrow(new UnauthorizedException("revoked")).when(access).assertAccess(projectId, ResourceAccessLevel.READER, true);
+        doThrow(new UnauthorizedException("revoked")).when(access).assertAccess(projectId, ResourceAccessLevel.READER, false);
         assertThrows(UnauthorizedException.class, () -> manager.assertReadable(cardId));
         assertTrue(manager.listUserCards(userId).isEmpty());
     }
@@ -158,7 +158,7 @@ class ProcessCardSecurityTest {
     void adminCanReadWithoutAShare() {
         when(subject.hasRole(Roles.ADMIN)).thenReturn(true);
         manager.assertReadable(cardId);
-        verify(access).assertAccess(projectId, ResourceAccessLevel.READER, true);
+        verify(access).assertAccess(projectId, ResourceAccessLevel.READER, false);
     }
 
     @Test
@@ -274,7 +274,7 @@ class ProcessCardSecurityTest {
         when(repositories.getProjectId(repoId)).thenReturn(projectId);
         var project = mock(ProjectEntry.class);
         when(project.getProcessExecMode()).thenReturn(ProcessExecMode.READERS);
-        when(access.assertAccess(projectId, ResourceAccessLevel.READER, true)).thenReturn(project);
+        when(access.assertAccess(projectId, ResourceAccessLevel.READER, false)).thenReturn(project);
         when(projects.getOrgId(projectId)).thenReturn(orgId);
         var processes = mock(ProcessManager.class);
         var instanceId = UUID.randomUUID();
@@ -289,7 +289,7 @@ class ProcessCardSecurityTest {
         var payload = capture.getValue();
         try {
             verify(cards).assertReadable(cardId);
-            verify(access).assertAccess(projectId, ResourceAccessLevel.READER, true);
+            verify(access).assertAccess(projectId, ResourceAccessLevel.READER, false);
             assertEquals(orgId, payload.getHeader(Payload.ORGANIZATION_ID));
             assertEquals(projectId, payload.getHeader(Payload.PROJECT_ID));
             assertEquals(repoId, payload.getHeader(Payload.REPOSITORY_ID));

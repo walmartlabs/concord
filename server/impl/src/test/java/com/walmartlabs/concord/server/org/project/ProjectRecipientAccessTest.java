@@ -61,10 +61,8 @@ class ProjectRecipientAccessTest {
     }
 
     @Test
-    void publicProjectsRequireMembershipInTheirOwnOrganization() {
+    void publicProjectsAreReadableByAnyEnabledUser() {
         when(project.getVisibility()).thenReturn(ProjectVisibility.PUBLIC);
-        assertFalse(access.hasUserReadAccess(project, userId));
-        when(users.isInOrganization(userId, orgId)).thenReturn(true);
         assertTrue(access.hasUserReadAccess(project, userId));
     }
 

@@ -38,7 +38,6 @@ import com.walmartlabs.concord.server.org.project.ProjectEntry;
 import com.walmartlabs.concord.server.org.project.RepositoryDao;
 import com.walmartlabs.concord.server.org.team.TeamDao;
 import com.walmartlabs.concord.server.sdk.validation.ValidationErrorsException;
-import com.walmartlabs.concord.server.sdk.ConcordApplicationException;
 import com.walmartlabs.concord.server.security.Roles;
 import com.walmartlabs.concord.server.security.UnauthorizedException;
 import com.walmartlabs.concord.server.security.UserPrincipal;
@@ -146,7 +145,7 @@ public class ProcessCardManager {
             return false;
         }
         try {
-            projectAccessManager.assertAccess(dao.getProjectId(cardId), ResourceAccessLevel.READER, true);
+            projectAccessManager.assertAccess(dao.getProjectId(cardId), ResourceAccessLevel.READER, false);
             return true;
         } catch (UnauthorizedException e) {
             return false;
@@ -155,7 +154,7 @@ public class ProcessCardManager {
 
     public ProcessCardOperationResponse createOrUpdate(UUID id, UUID projectId, UUID repoId, String name, Optional<String> entryPoint, String description, InputStream icon, InputStream form, Map<String, Object> data, Integer orderId) {
         if (projectId == null) {
-            throw new ValidationErrorsException("Project ID or name is required");
+            throw new ValidationErrorsException("Project ID is required");
         }
         projectAccessManager.assertAccess(projectId, ResourceAccessLevel.WRITER, true);
         if (repoId != null && !projectId.equals(repositoryDao.getProjectId(repoId))) {
@@ -163,11 +162,8 @@ public class ProcessCardManager {
         }
         boolean exists;
         if (id == null) {
-            if (projectId == null) {
-                throw new ConcordApplicationException("projectId or projectName is required");
-            }
             if (name == null) {
-                throw new ConcordApplicationException("name is required");
+                throw new ValidationErrorsException("name is required");
             }
             id = dao.getIdByName(projectId, name).orElse(null);
             exists = id != null;

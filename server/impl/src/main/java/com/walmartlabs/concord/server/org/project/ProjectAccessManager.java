@@ -151,7 +151,7 @@ public class ProjectAccessManager {
 
     /**
      * Checks a persisted recipient without changing the authenticated subject.
-     * Public projects are readable here only by members of their organization.
+     * Public projects are readable by any enabled user, like the regular process start path.
      */
     public boolean hasUserReadAccess(ProjectEntry project, UUID userId) {
         UserEntry user = userDao.get(userId);
@@ -166,7 +166,7 @@ public class ProjectAccessManager {
         OrganizationEntry org = orgManager.assertAccess(project.getOrgId(), false);
         return (project.getOwner() != null && userId.equals(project.getOwner().id()))
                 || (org.getOwner() != null && userId.equals(org.getOwner().id()))
-                || (project.getVisibility() == ProjectVisibility.PUBLIC && userDao.isInOrganization(userId, project.getOrgId()))
+                || project.getVisibility() == ProjectVisibility.PUBLIC
                 || projectDao.hasAccessLevel(project.getId(), userId, ResourceAccessLevel.atLeast(ResourceAccessLevel.READER));
     }
 

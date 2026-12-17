@@ -266,7 +266,7 @@ public class ProcessCardResource implements Resource {
         if (target.repositoryId() != null && !target.projectId().equals(repositoryDao.getProjectId(target.repositoryId()))) {
             throw new ValidationErrorsException("Repository must belong to the project");
         }
-        ProjectEntry project = projectAccessManager.assertAccess(target.projectId(), ResourceAccessLevel.READER, true);
+        ProjectEntry project = projectAccessManager.assertAccess(target.projectId(), ResourceAccessLevel.READER, false);
         // Check before entering the pipeline so authorization errors retain their HTTP status.
         switch (project.getProcessExecMode()) {
             case DISABLED -> throw new ConcordApplicationException("Process execution is disabled for the project.", Response.Status.FORBIDDEN);
@@ -350,10 +350,6 @@ public class ProcessCardResource implements Resource {
         UUID id = request.getRepoId();
         String name = request.getRepoName();
         if (id == null && name != null) {
-            if (projectId == null) {
-                throw new ValidationErrorsException("Project ID or name is required");
-            }
-
             id = repositoryDao.getId(projectId, name);
             if (id == null) {
                 throw new ValidationErrorsException("Repository not found: " + name);
