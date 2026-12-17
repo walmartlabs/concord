@@ -29,6 +29,7 @@ public class Constants {
     public static final String DURATION_KEY = "duration";
     public static final String SUSPEND_KEY = "suspend";
     public static final String UNTIL_KEY = "until";
+    public static final String RESUME_EVENT_KEY = "resumeEvent";
 
     public static final String[] ALL_IN_PARAMS = {
             DURATION_KEY,
