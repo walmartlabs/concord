@@ -1004,6 +1004,18 @@ public class MainTest  {
     }
 
     @Test
+    public void testParallelOutExprWithNull() throws Exception {
+        deploy("parallelOutExprWithNull");
+
+        save(ProcessConfiguration.builder()
+                .build());
+
+        byte[] log = run();
+        assertLog(log, ".*output1: ok1.*");
+        assertLog(log, ".*output2: ok2.*");
+    }
+
+    @Test
     public void testReentrant() throws Exception {
         deploy("reentrantTask");
         save(ProcessConfiguration.builder()
