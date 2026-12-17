@@ -32,6 +32,7 @@ import com.walmartlabs.concord.client2.OrganizationEntry;
 import com.walmartlabs.concord.client2.OrganizationsApi;
 import com.walmartlabs.concord.client2.ProcessApi;
 import com.walmartlabs.concord.client2.ProcessEntry;
+import com.walmartlabs.concord.client2.ProcessV2Api;
 import com.walmartlabs.concord.client2.ProjectEntry;
 import com.walmartlabs.concord.client2.ProjectsApi;
 import com.walmartlabs.concord.client2.ResourceAccessEntry;
@@ -275,4 +276,81 @@ public class SuspendIT extends AbstractServerIT {
         waitForLog(pir.getInstanceId(), ".*" + Pattern.quote(testValue) + ".*");
     }
 
+
+    @Test
+    void resumeEventNameTooLong() throws Exception {
+        StartProcessResponse spr = start(archive(SuspendIT.class.getResource("suspend").toURI()));
+        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.SUSPENDED);
+
+        ProcessApi processApi = new ProcessApi(getApiClient());
+
+        // --- the limit is enforced by the resume API
+
+        String tooLong = "e".repeat(65);
+        ApiException ex = assertThrows(ApiException.class, () -> processApi.resume(spr.getInstanceId(), tooLong, null, Map.of()));
+        assertEquals(400, ex.getCode());
+
+        // --- the process wasn't resumed
+
+        assertEquals(ProcessEntry.StatusEnum.SUSPENDED, new ProcessV2Api(getApiClient()).getProcess(spr.getInstanceId(), Set.of()).getStatus());
+
+        // --- the actual event still works
+
+        Map<String, Object> args = Collections.singletonMap("testValue", "test#" + randomString());
+        Map<String, Object> req = Collections.singletonMap(Constants.Request.ARGUMENTS_KEY, args);
+        processApi.resume(spr.getInstanceId(), "ev1", null, req);
+        ProcessEntry pir = waitForCompletion(getApiClient(), spr.getInstanceId());
+        assertEquals(ProcessEntry.StatusEnum.FINISHED, pir.getStatus());
+    }
+
+    @Test
+    void waitConditionResumeEventTooLong() throws Exception {
+        StartProcessResponse spr = start(archive(SuspendIT.class.getResource("suspend").toURI()));
+        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.SUSPENDED);
+
+        ProcessApi processApi = new ProcessApi(getApiClient());
+
+        String tooLong = "e".repeat(65);
+
+        ApiException sleepEx = assertThrows(ApiException.class,
+                () -> processApi.setWaitCondition(spr.getInstanceId(), sleepCondition(tooLong)));
+        assertEquals(400, sleepEx.getCode());
+
+        ApiException completionEx = assertThrows(ApiException.class,
+                () -> processApi.setWaitCondition(spr.getInstanceId(), completionCondition(spr.getInstanceId(), tooLong)));
+        assertEquals(400, completionEx.getCode());
+
+        // --- the max allowed length is accepted
+
+        String maxLength = "e".repeat(64);
+        assertDoesNotThrow(() -> processApi.setWaitCondition(spr.getInstanceId(), sleepCondition(maxLength)));
+
+        // --- an event name is optional for the completion condition
+
+        Map<String, Object> noEvent = completionCondition(spr.getInstanceId(), null);
+        assertDoesNotThrow(() -> processApi.setWaitCondition(spr.getInstanceId(), noEvent));
+
+        processApi.kill(spr.getInstanceId());
+        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.CANCELLED);
+    }
+
+    private static Map<String, Object> sleepCondition(String resumeEvent) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("type", "PROCESS_SLEEP");
+        m.put("until", "2099-01-01T00:00:00.000Z");
+        m.put("reason", "test");
+        m.put("resumeEvent", resumeEvent);
+        return m;
+    }
+
+    private static Map<String, Object> completionCondition(UUID processId, String resumeEvent) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("type", "PROCESS_COMPLETION");
+        m.put("reason", "test");
+        m.put("processes", List.of(processId));
+        if (resumeEvent != null) {
+            m.put("resumeEvent", resumeEvent);
+        }
+        return m;
+    }
 }
