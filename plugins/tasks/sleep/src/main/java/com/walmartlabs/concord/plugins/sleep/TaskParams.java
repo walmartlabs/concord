@@ -24,6 +24,7 @@ import com.walmartlabs.concord.runtime.v2.sdk.MapBackedVariables;
 import com.walmartlabs.concord.runtime.v2.sdk.Variables;
 
 import java.time.Instant;
+import java.time.ZoneId;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
@@ -48,24 +49,30 @@ public class TaskParams {
 
     public Instant until() {
         Object value = input.get(Constants.UNTIL_KEY);
-        if (value == null) {
-            return null;
-        }
+        return switch (value) {
+            case null -> null;
+            case Date date -> date.toInstant();
+            case String s -> parseDateTime(s);
+            default -> throw new IllegalArgumentException("Invalid variable '" + value +
+                    "' type, expected: date/string, got: " + value.getClass());
+        };
+    }
 
-        if (value instanceof Date) {
-            return ((Date) value).toInstant();
+    private static Instant parseDateTime(String value) {
+        try {
+            return ZonedDateTime.parse(value, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
+        } catch (DateTimeParseException e) {
+            throw new IllegalArgumentException(
+                    "Invalid datetime string. Expected " +
+                            Constants.DATETIME_PATTERN + " (e.g. " +
+                            DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(ZonedDateTime.now(ZoneId.systemDefault())) +
+                            ") got: " + value
+            );
         }
+    }
 
-        if (value instanceof String) {
-            try {
-                return ZonedDateTime.parse((String) value, DateTimeFormatter.ISO_OFFSET_DATE_TIME).toInstant();
-            } catch (DateTimeParseException e) {
-                throw new IllegalArgumentException("Invalid datetime string. Expected " + Constants.DATETIME_PATTERN +
-                        " (e.g. " + DateTimeFormatter.ISO_OFFSET_DATE_TIME.format(ZonedDateTime.now()) + ") got: " + value);
-            }
-        }
-
-        throw new IllegalArgumentException("Invalid variable '" + value + "' type, expected: date/string, got: " + value.getClass());
+    public String resumeEvent() {
+        return input.getString(Constants.RESUME_EVENT_KEY);
     }
 
     public boolean suspend() {

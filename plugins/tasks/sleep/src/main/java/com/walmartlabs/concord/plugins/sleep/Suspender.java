@@ -47,14 +47,18 @@ public class Suspender {
     }
 
     public TaskResult suspend(Instant until) throws ApiException {
-        String eventName = UUID.randomUUID().toString();
+        return suspend(until, null);
+    }
+
+    public TaskResult suspend(Instant until, String eventName) throws ApiException {
+        String finalEventName = eventName == null ? UUID.randomUUID().toString() : eventName;
 
         ClientUtils.withRetry(Constants.RETRY_COUNT, Constants.RETRY_INTERVAL, () -> {
-            api.setWaitCondition(instanceId, createCondition(until, eventName));
+            api.setWaitCondition(instanceId, createCondition(until, finalEventName));
             return null;
         });
 
-        return TaskResult.suspend(eventName);
+        return TaskResult.suspend(finalEventName);
     }
 
     private static Map<String, Object> createCondition(Instant until, String eventName) {
