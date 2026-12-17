@@ -1,0 +1,24 @@
+configuration:
+  runtime: "concord-v2"
+
+flows:
+  default:
+    - "${jsonStore.upsert(storeName, 'a', {'kind': 'x'})}"
+    - "${jsonStore.upsert(storeName, 'b', {'kind': 'y'})}"
+
+    # create and then update a named query
+    - "${jsonStore.upsertQuery(storeName, 'myQuery', 'select item_data from json_store_data order by item_path')}"
+
+    - expr: "${jsonStore.executeQuery(storeName, 'myQuery')}"
+      out: allItems
+    - log: "all items: ${allItems.size()}"
+
+    - "${jsonStore.upsertQuery(storeName, 'myQuery', 'select item_data from json_store_data where item_data @> ?::jsonb')}"
+
+    - expr: "${jsonStore.executeQuery(storeName, 'myQuery', {'kind': 'y'})}"
+      out: filteredItems
+    - log: "filtered items: ${filteredItems.size()}, kind=${filteredItems[0].kind}"
+
+    - expr: "${jsonStore.executeQuery(storeName, 'myQuery', {'kind': 'z'})}"
+      out: noItems
+    - log: "no items: ${noItems.size()}"

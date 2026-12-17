@@ -825,6 +825,7 @@ public class ProcessResource implements Resource {
     )
     public void uploadAttachments(@PathParam("id") UUID instanceId, InputStream data) {
         ProcessEntry entry = assertProcess(PartialProcessKey.from(instanceId));
+        processAccessManager.assertWriteAccess(entry);
         ProcessKey processKey = new ProcessKey(entry.instanceId(), entry.createdAt());
 
         Path tmpIn = null;
