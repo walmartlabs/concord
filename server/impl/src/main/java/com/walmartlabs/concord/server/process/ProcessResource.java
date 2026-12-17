@@ -513,6 +513,7 @@ public class ProcessResource implements Resource {
     @WithTimer
     @Operation(description = "Get process status history")
     public List<ProcessStatusHistoryEntry> getStatusHistory(@PathParam("instanceId") UUID instanceId) throws IOException {
+        processAccessManager.assertAccess(instanceId, Set.of());
         ProcessKey pk = processKeyCache.assertKey(instanceId);
         return queueDao.getStatusHistory(pk);
     }
@@ -526,6 +527,7 @@ public class ProcessResource implements Resource {
     @WithTimer
     @Operation(description = "Get process' wait conditions")
     public ProcessWaitEntry getWait(@PathParam("instanceId") UUID instanceId) {
+        processAccessManager.assertAccess(instanceId, Set.of());
         ProcessKey pk = processKeyCache.assertKey(instanceId);
         return processWaitManager.getWait(pk);
     }
@@ -640,7 +642,7 @@ public class ProcessResource implements Resource {
     public List<ProcessEntry> listSubprocesses(@PathParam("id") UUID parentInstanceId,
                                                @QueryParam("tags") Set<String> tags) {
 
-        assertPartialKey(parentInstanceId);
+        processAccessManager.assertAccess(parentInstanceId, Set.of());
         return queueDao.list(ProcessFilter.builder()
                 .parentId(parentInstanceId)
                 .tags(tags)
@@ -653,14 +655,16 @@ public class ProcessResource implements Resource {
     @WithTimer
     @Operation(description = "Get super parent for a process")
     public ProcessEntry getRoot(@PathParam("id") UUID instanceId) {
-        PartialProcessKey processKey = assertPartialKey(instanceId);
+        processAccessManager.assertAccess(instanceId, Set.of());
+        PartialProcessKey processKey = PartialProcessKey.from(instanceId);
 
         ProcessKey rootId = queueDao.getRootId(processKey);
         if (rootId == null) {
             return null;
         }
 
-        return queueDao.get(rootId, Set.of());
+        // the caller must be able to see the root process too
+        return processAccessManager.assertAccess(rootId.getInstanceId(), Set.of());
     }
 
     /**
@@ -931,7 +935,7 @@ public class ProcessResource implements Resource {
     @WithTimer
     @Operation(description = "Update process metadata")
     public Response updateMetadata(@PathParam("id") UUID instanceId, Map<String, Object> meta) {
-        ProcessKey processKey = assertProcessKey(instanceId);
+        ProcessKey processKey = assertProcessWriteAccess(instanceId);
 
         if (!queueDao.updateMeta(processKey, meta)) {
             throw new ConcordApplicationException("Process instance not found", Status.NOT_FOUND);
@@ -950,13 +954,40 @@ public class ProcessResource implements Resource {
     @WithTimer
     @Operation(description = "Set the process' wait condition")
     public Response setWaitCondition(@PathParam("id") UUID instanceId, Map<String, Object> waitCondition) {
-        ProcessKey processKey = assertProcessKey(instanceId);
+        ProcessKey processKey = assertProcessWriteAccess(instanceId);
         AbstractWaitCondition condition = objectMapper.convertValue(waitCondition, AbstractWaitCondition.class);
         if (condition == null) {
             throw new ConcordApplicationException("Wait condition is required", Status.BAD_REQUEST);
         }
         processWaitManager.addWait(processKey, condition);
         return Response.ok().build();
+    }
+
+    /**
+     * Asserts that the current user can modify the process' state (wait conditions, metadata):
+     * admins, the process itself (session key) and the project's writers.
+     */
+    private ProcessKey assertProcessWriteAccess(UUID instanceId) {
+        // 404 for unknown processes, READER-level check for everyone else
+        ProcessEntry entry = processAccessManager.assertAccess(instanceId, Set.of());
+        ProcessKey processKey = new ProcessKey(entry.instanceId(), entry.createdAt());
+
+        if (Roles.isAdmin() || UserPrincipal.assertCurrent().getId().equals(entry.initiatorId())) {
+            return processKey;
+        }
+
+        SessionKeyPrincipal sessionKey = SessionKeyPrincipal.getCurrent();
+        if (sessionKey != null && processKey.partOf(sessionKey.getProcessKey())) {
+            return processKey;
+        }
+
+        if (entry.projectId() != null) {
+            projectAccessManager.assertAccess(entry.projectId(), ResourceAccessLevel.WRITER, true);
+            return processKey;
+        }
+
+        throw new UnauthorizedException("The current user (" + UserPrincipal.assertCurrent().getUsername() + ") doesn't have " +
+                "the necessary permissions to modify the process: " + instanceId);
     }
 
     private ProcessKey assertProcessKey(UUID instanceId) {
