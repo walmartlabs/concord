@@ -27,7 +27,9 @@ import com.walmartlabs.concord.db.AbstractDao;
 import com.walmartlabs.concord.db.MainDB;
 import com.walmartlabs.concord.runtime.model.ProcessDefinition;
 import com.walmartlabs.concord.runtime.model.Trigger;
+import com.walmartlabs.concord.sdk.Constants;
 import com.walmartlabs.concord.sdk.MapUtils;
+import com.walmartlabs.concord.server.sdk.validation.ValidationErrorsException;
 import com.walmartlabs.concord.server.cfg.TriggersConfiguration;
 import com.walmartlabs.concord.server.org.project.ProjectDao;
 import com.walmartlabs.concord.server.policy.EntityAction;
@@ -93,6 +95,7 @@ public class TriggerManager extends AbstractDao {
 
         pd.triggers().forEach(t -> {
             t = enrichTriggerDefinition(tx, repoId, t);
+            validateTriggerDefinition(t);
 
             String internalId = TriggerInternalIdCalculator.getId(t.name(), t.activeProfiles(), t.arguments(), t.conditions(), t.configuration());
             List<TriggerEntry> triggers = triggerIds.get(internalId);
@@ -138,6 +141,20 @@ public class TriggerManager extends AbstractDao {
                 .conditions(conditions)
                 .configuration(cfg)
                 .build();
+    }
+
+    private static void validateTriggerDefinition(Trigger t) {
+        if (!"github".equals(t.name())) {
+            return;
+        }
+
+        Map<String, Object> cfg = t.configuration();
+        if (cfg != null
+                && MapUtils.getBoolean(cfg, Constants.Trigger.USE_INITIATOR, false)
+                && !MapUtils.getMap(cfg, "runAs", Collections.emptyMap()).isEmpty()) {
+
+            throw new ValidationErrorsException("github trigger: 'useInitiator' and 'runAs' are mutually exclusive");
+        }
     }
 
     private void postProcessTrigger(DSLContext tx, UUID triggerId, Trigger t) {

@@ -23,6 +23,7 @@ package com.walmartlabs.concord.runtime.v2.parser;
 import com.fasterxml.jackson.core.JsonToken;
 import com.walmartlabs.concord.runtime.v2.exception.OneOfMandatoryFieldsNotFoundException;
 import com.walmartlabs.concord.runtime.v2.exception.UnsupportedException;
+import com.walmartlabs.concord.runtime.v2.exception.YamlProcessingException;
 import com.walmartlabs.concord.runtime.v2.model.*;
 import io.takari.parc.Parser;
 import io.takari.parc.Seq;
@@ -67,6 +68,14 @@ public final class TriggersGrammar {
         return e;
     }
 
+    private static Trigger validateGithubRunAs(Trigger t) {
+        Map<String, Object> cfg = t.configuration();
+        if (Boolean.TRUE.equals(cfg.get("useInitiator")) && cfg.get("runAs") != null) {
+            throw new YamlProcessingException(null, "'useInitiator' and 'runAs' are mutually exclusive in github triggers");
+        }
+        return t;
+    }
+
     private static final Parser<Atom, GithubTriggerExclusiveMode> githubTriggerExclusiveV2 =
             betweenTokens(JsonToken.START_OBJECT, JsonToken.END_OBJECT,
                     with(ImmutableGithubTriggerExclusiveMode::builder,
@@ -109,33 +118,6 @@ public final class TriggersGrammar {
     private static final Parser<Atom, Map<String, Object>> githubTriggerConditionsValV2 =
             orError(githubTriggerConditionsV2, YamlValueType.GITHUB_TRIGGER_CONDITIONS);
 
-    private static final Parser<Atom, Trigger> githubTriggerV1 = in -> {
-        throw new UnsupportedException("Version 1 of GitHub triggers is not supported");
-    };
-
-    private static final Parser<Atom, Trigger> githubTriggerV2 =
-            with(ImmutableTrigger::builder,
-                    o -> options(
-                            optional("useInitiator", booleanVal.map(v -> o.putConfiguration("useInitiator", v))),
-                            mandatory("entryPoint", stringVal.map(v -> o.putConfiguration("entryPoint", v))),
-                            optional("activeProfiles", stringArrayVal.map(o::activeProfiles)),
-                            optional("useEventCommitId", booleanVal.map(v -> o.putConfiguration("useEventCommitId", v))),
-                            optional("ignoreEmptyPush", booleanVal.map(v -> o.putConfiguration("ignoreEmptyPush", v))),
-                            optional("arguments", mapVal.map(o::arguments)),
-                            optional("exclusive", githubTriggerExclusiveValV2.map(v -> o.putConfiguration("exclusive", v))),
-                            mandatory("conditions", githubTriggerConditionsValV2.map(o::putAllConditions)),
-                            mandatory("version", intVal.map(v -> o.putConditions("version", v)))))
-                    .map(t -> t.name("github"))
-                    .map(ImmutableTrigger.Builder::build);
-
-    private static final Parser<Atom, Trigger> githubTrigger =
-            betweenTokens(JsonToken.START_OBJECT, JsonToken.END_OBJECT,
-                    lookup("version", YamlValueType.INT, 2, githubTriggerV2, githubTriggerV1));
-
-    private static final Parser<Atom, Trigger> githubTriggerVal =
-            orError(githubTrigger, YamlValueType.GITHUB_TRIGGER);
-
-
     private static final Parser<Atom, Map<String, Object>> runAs =
             betweenTokens(JsonToken.START_OBJECT, JsonToken.END_OBJECT,
                     with((Supplier<HashMap<String, Object>>) LinkedHashMap::new,
@@ -145,6 +127,35 @@ public final class TriggersGrammar {
 
     private static final Parser<Atom, Map<String, Object>> runAsVal =
             orError(runAs, YamlValueType.RUN_AS);
+
+    private static final Parser<Atom, Trigger> githubTriggerV1 = in -> {
+        throw new UnsupportedException("Version 1 of GitHub triggers is not supported");
+    };
+
+    private static final Parser<Atom, Trigger> githubTriggerV2 =
+            with(ImmutableTrigger::builder,
+                    o -> options(
+                            optional("useInitiator", booleanVal.map(v -> o.putConfiguration("useInitiator", v))),
+                            optional("runAs", runAsVal.map(v -> o.putConfiguration("runAs", v))),
+                            mandatory("entryPoint", stringVal.map(v -> o.putConfiguration("entryPoint", v))),
+                            optional("activeProfiles", stringArrayVal.map(o::activeProfiles)),
+                            optional("useEventCommitId", booleanVal.map(v -> o.putConfiguration("useEventCommitId", v))),
+                            optional("ignoreEmptyPush", booleanVal.map(v -> o.putConfiguration("ignoreEmptyPush", v))),
+                            optional("arguments", mapVal.map(o::arguments)),
+                            optional("exclusive", githubTriggerExclusiveValV2.map(v -> o.putConfiguration("exclusive", v))),
+                            mandatory("conditions", githubTriggerConditionsValV2.map(o::putAllConditions)),
+                            mandatory("version", intVal.map(v -> o.putConditions("version", v)))))
+                    .map(t -> t.name("github"))
+                    .map(ImmutableTrigger.Builder::build)
+                    .map(TriggersGrammar::validateGithubRunAs);
+
+    private static final Parser<Atom, Trigger> githubTrigger =
+            betweenTokens(JsonToken.START_OBJECT, JsonToken.END_OBJECT,
+                    lookup("version", YamlValueType.INT, 2, githubTriggerV2, githubTriggerV1));
+
+    private static final Parser<Atom, Trigger> githubTriggerVal =
+            orError(githubTrigger, YamlValueType.GITHUB_TRIGGER);
+
 
     private static final Parser<Atom, Trigger> cronTrigger =
             betweenTokens(JsonToken.START_OBJECT, JsonToken.END_OBJECT,

@@ -23,8 +23,12 @@ package com.walmartlabs.concord.server.org.triggers;
 import com.walmartlabs.concord.sdk.MapUtils;
 
 import java.util.Map;
+import java.util.UUID;
 
 public class TriggerRunAs {
+
+    // the user ("cron") used to access secrets referenced in runAs
+    public static final UUID SYSTEM_USER_ID = UUID.fromString("1f9ae527-e7ab-42c0-b0e5-0092f9285f22");
 
     public static TriggerRunAs from(Map<String, Object> runAs) {
         if (runAs == null || runAs.isEmpty()) {
