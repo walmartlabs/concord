@@ -990,20 +990,11 @@ public class ProcessResource implements Resource {
         throw new UnauthorizedException("The current user (" + principal.getUsername() + ") doesn't have " +
                 "the necessary permissions to download " + entity + " : " + pe.instanceId());
     }
-    
+
     private void assertForkAccess(ProcessEntry parent) {
         UserPrincipal principal = UserPrincipal.assertCurrent();
 
-        if (Roles.isAdmin()) {
-            return;
-        }
-
-        if (principal.getId().equals(parent.initiatorId())) {
-            return;
-        }
-
-        if (parent.projectId() != null) {
-            projectAccessManager.assertAccess(parent.projectId(), ResourceAccessLevel.WRITER, true);
+        if (Roles.isAdmin() || principal.getId().equals(parent.initiatorId())) {
             return;
         }
 
