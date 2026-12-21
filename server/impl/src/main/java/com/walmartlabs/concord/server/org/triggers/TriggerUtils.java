@@ -36,6 +36,10 @@ public final class TriggerUtils {
         return MapUtils.getBoolean(t.getCfg(), Constants.Trigger.USE_INITIATOR, false);
     }
 
+    public static TriggerRunAs getRunAs(TriggerEntry t) {
+        return TriggerRunAs.from(MapUtils.getMap(t.getCfg(), "runAs", Collections.emptyMap()));
+    }
+
     public static boolean isUseEventCommitId(TriggerEntry t) {
         return MapUtils.getBoolean(t.getCfg(), Constants.Trigger.USE_EVENT_COMMIT_ID, false);
     }

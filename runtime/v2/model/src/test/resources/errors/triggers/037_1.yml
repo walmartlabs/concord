@@ -1,0 +1,9 @@
+triggers:
+  - github:
+      version: 2
+      entryPoint: "onGithub"
+      useInitiator: true
+      runAs:
+        withSecret: "gh-secret"
+      conditions:
+        type: "push"
