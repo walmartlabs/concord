@@ -1,0 +1,14 @@
+flows:
+  default:
+    - parallel:
+        - set:
+            result: "ok1"
+            optional: ${null}
+        - set:
+            otherResult: "ok2"
+      out:
+        output1: ${result}
+        output2: ${otherResult}
+
+    - log: "output1: ${output1}"
+    - log: "output2: ${output2}"
