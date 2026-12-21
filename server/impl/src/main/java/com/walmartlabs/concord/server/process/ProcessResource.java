@@ -52,6 +52,8 @@ import com.walmartlabs.concord.server.process.queue.ProcessQueueDao;
 import com.walmartlabs.concord.server.process.queue.ProcessQueueManager;
 import com.walmartlabs.concord.server.process.state.ProcessStateManager;
 import com.walmartlabs.concord.server.process.waits.AbstractWaitCondition;
+import com.walmartlabs.concord.server.process.waits.ProcessCompletionCondition;
+import com.walmartlabs.concord.server.process.waits.ProcessSleepCondition;
 import com.walmartlabs.concord.server.process.waits.ProcessWaitManager;
 import com.walmartlabs.concord.server.sdk.*;
 import com.walmartlabs.concord.server.sdk.metrics.WithTimer;
@@ -102,6 +104,8 @@ import static java.util.Objects.requireNonNull;
 public class ProcessResource implements Resource {
 
     private static final Logger log = LoggerFactory.getLogger(ProcessResource.class);
+
+    private static final int MAX_RESUME_EVENT_LENGTH = 64;
 
     private final ProcessWaitManager processWaitManager;
     private final ProcessManager processManager;
@@ -324,9 +328,10 @@ public class ProcessResource implements Resource {
     @Consumes(MediaType.APPLICATION_JSON)
     @Produces(MediaType.APPLICATION_JSON)
     @WithTimer
+    @Validate
     @Operation
     public ResumeProcessResponse resume(@PathParam("id") UUID instanceId,
-                                        @PathParam("eventName") @NotNull String eventName,
+                                        @PathParam("eventName") @NotNull @Size(min = 1, max = MAX_RESUME_EVENT_LENGTH) String eventName,
                                         @QueryParam("saveAs") String saveAs,
                                         Map<String, Object> req) {
 
@@ -957,8 +962,21 @@ public class ProcessResource implements Resource {
         if (condition == null) {
             throw new ConcordApplicationException("Wait condition is required", Status.BAD_REQUEST);
         }
+        assertResumeEventLength(condition);
         processWaitManager.addWait(processKey, condition);
         return Response.ok().build();
+    }
+
+    private static void assertResumeEventLength(AbstractWaitCondition condition) {
+        String resumeEvent = switch (condition) {
+            case ProcessSleepCondition sleepCondition -> sleepCondition.resumeEvent();
+            case ProcessCompletionCondition completionCondition -> completionCondition.resumeEvent();
+            default ->  null;
+        };
+
+        if (resumeEvent != null && resumeEvent.length() > MAX_RESUME_EVENT_LENGTH) {
+            throw new ConcordApplicationException("Resume event name is too long, max length: " + MAX_RESUME_EVENT_LENGTH, Status.BAD_REQUEST);
+        }
     }
 
     private ProcessKey assertProcessKey(UUID instanceId) {
