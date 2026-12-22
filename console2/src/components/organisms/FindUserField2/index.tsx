@@ -18,7 +18,7 @@
  * =====
  */
 import * as React from 'react';
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Search } from 'semantic-ui-react';
 
 import { get as apiGet, list as apiList, UserEntry } from '../../../api/user';
@@ -30,11 +30,6 @@ interface Props {
     onSelect?: (value: UserEntry) => void;
 }
 
-interface Result {
-    title: string;
-    description: string;
-}
-
 const renderDescription = (e: UserEntry): string => (e.email ? `${e.name} - ${e.email}` : e.name);
 
 const renderTitle = (e: UserEntry) => (e.displayName ? e.displayName : e.name);
@@ -43,62 +38,58 @@ export default ({ defaultUserId, placeholder, onSelect }: Props) => {
     const [value, setValue] = useState<string | undefined>();
     const [loading, setLoading] = useState(false);
     const [items, setItems] = useState<UserEntry[]>([]);
-    const [results, setResults] = useState<Result[]>([]);
     const [error, setError] = useState<RequestError>();
+    const request = useRef(0);
 
-    // perform search whenever the filter changes
-    useEffect(() => {
-        if (!value || value.trim().length < 3) {
-            setResults([]);
-            return;
-        }
+    // Only the latest lookup may update the field, including its loading and error state.
+    const lookup = useCallback(
+        async (filter?: string) => {
+            const current = ++request.current;
+            setItems([]);
+            setError(undefined);
+            if (filter === undefined ? !defaultUserId : filter.trim().length < 3) {
+                setLoading(false);
+                return;
+            }
 
-        const fetchData = async () => {
             setLoading(true);
             try {
-                const result = await apiList(0, 10, value);
-                setItems(result.items);
+                if (filter === undefined) {
+                    const user = await apiGet(defaultUserId);
+                    if (current === request.current) {
+                        setValue(user ? renderTitle(user) : undefined);
+                    }
+                } else {
+                    const result = await apiList(0, 10, filter);
+                    if (current === request.current) {
+                        setItems(result.items);
+                    }
+                }
             } catch (e) {
-                setError(e);
+                if (current === request.current) {
+                    setError(e);
+                }
             } finally {
-                setLoading(false);
+                if (current === request.current) {
+                    setLoading(false);
+                }
             }
-        };
+        },
+        [defaultUserId]
+    );
 
-        fetchData();
-    }, [value]);
-
-    // convert UserEntries into whatever <Search> accepts
     useEffect(() => {
-        const r = items.map((i) => ({
-            key: i.id,
-            title: renderTitle(i),
-            description: renderDescription(i)
-        }));
-
-        setResults(r);
-    }, [items]);
-
-    // load the default user's data
-    useEffect(() => {
-        if (!defaultUserId) {
-            return;
-        }
-
-        const fetchData = async () => {
-            setLoading(true);
-            try {
-                const result = await apiGet(defaultUserId);
-                setValue(result ? renderTitle(result) : undefined);
-            } catch (e) {
-                setError(e);
-            } finally {
-                setLoading(false);
-            }
+        lookup();
+        return () => {
+            request.current++;
         };
+    }, [lookup]);
 
-        fetchData();
-    }, [defaultUserId]);
+    const results = items.map((i) => ({
+        key: i.id,
+        title: renderTitle(i),
+        description: renderDescription(i)
+    }));
 
     return (
         <Search
@@ -110,7 +101,10 @@ export default ({ defaultUserId, placeholder, onSelect }: Props) => {
             value={value}
             loading={loading}
             results={results}
-            onSearchChange={(ev, data) => setValue(data.value)}
+            onSearchChange={(ev, data) => {
+                setValue(data.value);
+                lookup(data.value ?? '');
+            }}
             onResultSelect={(ev, data) => {
                 setValue(data.result.title);
 
