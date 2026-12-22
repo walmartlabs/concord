@@ -69,14 +69,19 @@ export function useQueryParams() {
      * @param params key/value pairs to iterate through
      */
     const decodeAllUriValues = (params: QueryParams): QueryParams => {
-        let dec = decodeURIComponent;
-
-        let decodedResult = {};
-        Object.keys(params).forEach((key) => {
-            decodedResult[key] = dec(params[key]);
-        });
-
-        return decodedResult;
+        // URLSearchParams writes spaces as + and literal plus signs as %2B.
+        const decode = (value: string) => {
+            const text = String(value).replace(/\+/g, ' ');
+            try {
+                return decodeURIComponent(text);
+            } catch {
+                // Keep a malformed escape in a bookmarked filter readable.
+                return text;
+            }
+        };
+        return Object.fromEntries(
+            Object.entries(params).map(([key, value]) => [decode(key), decode(value)])
+        );
     };
 
     /**
@@ -87,8 +92,8 @@ export function useQueryParams() {
      */
     const replaceQueryParams = (params: QueryParams = {}) => {
         // Construct URLSearchParams instance
-        let UrlParams = new URLSearchParams();
-        Object.keys(removeEmptyValues(params)).forEach((i) => UrlParams.append(i, params[i]));
+        const filters = removeEmptyValues(params);
+        const UrlParams = new URLSearchParams(filters);
 
         // The full url that shows in the browser currently
         let baseUrl = window.location.href;
@@ -112,8 +117,8 @@ export function useQueryParams() {
         // Save new url to current
         setCurrentUrl(newUrl);
 
-        // Store params in state
-        setQueryParams(parseQueryParams(UrlParams.toString()));
+        // Replacing an identical URL does not fire hashchange.
+        setQueryParams(filters);
     };
 
     /**
