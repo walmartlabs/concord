@@ -36,13 +36,23 @@ public final class ExpressionUtils {
         return result;
     }
 
+    /**
+     * Escapes a string so that the runtime's EL parser treats it as a literal.
+     * <p>
+     * Once a string contains {@code ${}, the whole value is parsed by EL, where
+     * a backslash is an escape character and {@code #{} starts a deferred expression.
+     * So backslashes must be doubled (otherwise an attacker-supplied {@code \${}
+     * becomes {@code \\${} and the expression is live) and {@code #{} must be escaped too.
+     */
     public static String escapeString(String value) {
         if (value == null) {
             return null;
         }
 
         if (hasExpression(value)) {
-            return value.replace("${", "\\${");
+            return value.replace("\\", "\\\\")
+                    .replace("${", "\\${")
+                    .replace("#{", "\\#{");
         }
         return value;
     }

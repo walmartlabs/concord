@@ -662,6 +662,49 @@ public class GitHubTriggersV2IT extends AbstractGitHubTriggersIT {
         return username;
     }
 
+    /**
+     * Expressions in event attributes (e.g. a commit message) must never be evaluated by the process.
+     */
+    @Test
+    public void testExpressionsInEventAreNotEvaluated() throws Exception {
+        assertEventExpressionsNotEvaluated("githubTests/events/push_with_expression.json");
+    }
+
+    /**
+     * Same as above, but the attribute contains both "#{..}" and "${..}".
+     */
+    @Test
+    public void testMixedExpressionsInEventAreNotEvaluated() throws Exception {
+        assertEventExpressionsNotEvaluated("githubTests/events/push_with_mixed_expressions.json");
+    }
+
+    private void assertEventExpressionsNotEvaluated(String eventResource) throws Exception {
+        OrganizationsApi orgApi = new OrganizationsApi(getApiClient());
+
+        String orgXName = "orgX_" + randomString();
+        orgApi.createOrUpdateOrg(new OrganizationEntry().name(orgXName));
+
+        String projectAName = "projectA_" + randomString();
+        String repoAName = "repoA_" + randomString();
+        Path projectARepo = initProjectAndRepo(orgXName, projectAName, repoAName, null, initRepo("githubTests/repos/v2/expressionInEvent"));
+        refreshRepo(orgXName, projectAName, repoAName);
+
+        sendEvent(eventResource, "push",
+                "_FULL_REPO_NAME", toRepoName(projectARepo),
+                "_REF", "refs/heads/master",
+                "_USER_LDAP_DN", "");
+
+        ProcessEntry pe = waitForAProcess(orgXName, projectAName, "github");
+        waitForCompletion(pe);
+
+        // "pw" += "ned" is only concatenated if the expression was evaluated
+        String log = new String(getLog(pe.getInstanceId()));
+        assertTrue(log.contains("onPush:"), log);
+        assertFalse(log.contains("pwned"), log);
+
+        deleteOrg(orgXName);
+    }
+
     static void createLdapUser(DirContext ldapCtx, String username) throws Exception {
         String dn = "cn=" + username + ",dc=example,dc=org";
         Attributes attributes = new BasicAttributes();
