@@ -40,4 +40,19 @@ public class ExpressionUtilsTest {
         assertEquals(event.get("k"), escaped.get("k"));
         assertEquals("some text \\${oops} moo", escaped.get("commitMessage"));
     }
+
+    @Test
+    public void attackerSuppliedEscapesAreNeutralized() {
+        assertEquals("\\\\\\${log.call('x')}", ExpressionUtils.escapeString("\\${log.call('x')}"));
+    }
+
+    @Test
+    public void deferredExpressionsAreEscaped() {
+        assertEquals("\\${a} \\#{b}", ExpressionUtils.escapeString("${a} #{b}"));
+    }
+
+    @Test
+    public void stringsWithoutExpressionsAreUntouched() {
+        assertEquals("a\\b #{c}", ExpressionUtils.escapeString("a\\b #{c}"));
+    }
 }
