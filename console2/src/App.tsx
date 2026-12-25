@@ -54,6 +54,7 @@ import NewStorageQueryPage from './components/pages/JsonStorePage/NewStorageQuer
 import EditStoreQueryPage from './components/pages/JsonStorePage/EditStoreQueryPage';
 import { initialState, LoadingAction, reducer } from './reducers/loading';
 import NewStorePage from './components/pages/JsonStorePage/NewStorePage';
+import NewFormFilePage from './components/pages/CustomFormFilesPage/NewFormFilePage';
 import NodeRosterPage from './components/pages/NodeRoster/NodeRosterPage';
 import HostPage from './components/pages/NodeRoster/HostPage';
 import { UserSessionContext, checkSession, UserInfo } from './session';
@@ -117,6 +118,10 @@ const App = () => {
                                     <Route
                                         path="/org/:orgName/project/:projectName/*"
                                         element={<ProjectPage />}
+                                    />
+                                    <Route
+                                        path="/org/:orgName/formfiles/_new"
+                                        element={<NewFormFilePage />}
                                     />
                                     <Route
                                         path="/org/:orgName/secret/_new"
