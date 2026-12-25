@@ -20,11 +20,30 @@ package com.walmartlabs.concord.server.org.customform;
  * =====
  */
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
+/**
+ * @param version identifies the stored content, used for cache validation; {@code null} if not loaded
+ */
 public record CustomFormFileEntry(String path, String contentType, long size,
-                                  CustomFormFileVisibility visibility, byte[] data) {
+                                  CustomFormFileVisibility visibility, byte[] data,
+                                  @JsonIgnore String version) {
+
+    public CustomFormFileEntry(String path, String contentType, long size,
+                               CustomFormFileVisibility visibility, byte[] data) {
+        this(path, contentType, size, visibility, data, null);
+    }
 
     public CustomFormFileEntry(String path, String contentType, long size,
                                CustomFormFileVisibility visibility) {
-        this(path, contentType, size, visibility, null);
+        this(path, contentType, size, visibility, null, null);
+    }
+
+    /**
+     * Value of the {@code ETag} header (including the quotes) or {@code null} if the content version is not known.
+     */
+    @JsonIgnore
+    public String etag() {
+        return version == null ? null : "\"" + version + "-" + size + "\"";
     }
 }

@@ -23,6 +23,7 @@ package com.walmartlabs.concord.server.org.customform;
 import com.walmartlabs.concord.server.OperationResult;
 import com.walmartlabs.concord.policyengine.FormFileStoragePolicy;
 import com.walmartlabs.concord.policyengine.FormFileStorageRule;
+import com.walmartlabs.concord.server.cfg.CustomFormFileAccessConfiguration;
 import com.walmartlabs.concord.server.sdk.ConcordApplicationException;
 import com.walmartlabs.concord.server.sdk.validation.ValidationErrorsException;
 import jakarta.ws.rs.core.HttpHeaders;
@@ -38,6 +39,7 @@ import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -48,7 +50,7 @@ class CustomFormFileResourceTest {
     void usesContentTypeOfNamedFilePart() throws Exception {
         var manager = mock(CustomFormFileManager.class);
         when(manager.prepareUpload("org", "image.svg", CustomFormFileVisibility.PRIVATE))
-                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L)));
+                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L, null)));
         var data = "<svg/>".getBytes(StandardCharsets.UTF_8);
         when(manager.upsert("org", "image.svg", "image/svg+xml", CustomFormFileVisibility.PRIVATE, data))
                 .thenReturn(OperationResult.CREATED);
@@ -63,7 +65,7 @@ class CustomFormFileResourceTest {
     void rejectsMissingFilePart() {
         var manager = mock(CustomFormFileManager.class);
         when(manager.prepareUpload("org", "image.svg", null))
-                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L)));
+                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L, null)));
         var request = part("other", "text/plain", "extra") + "--boundary--\r\n";
 
         var error = assertThrows(ConcordApplicationException.class,
@@ -108,7 +110,7 @@ class CustomFormFileResourceTest {
     void resteasyDispatchAcceptsMultipartUpload() throws Exception {
         var manager = mock(CustomFormFileManager.class);
         when(manager.prepareUpload("org", "image.svg", null))
-                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L)));
+                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L, null)));
         var data = "<svg/>".getBytes(StandardCharsets.UTF_8);
         when(manager.upsert("org", "image.svg", "image/svg+xml", null, data)).thenReturn(OperationResult.CREATED);
         var providers = new ResteasyProviderFactoryImpl();
@@ -135,7 +137,7 @@ class CustomFormFileResourceTest {
             when(manager.get("org", path)).thenReturn(
                     new CustomFormFileEntry(path, "text/plain", data.length, CustomFormFileVisibility.PRIVATE, data));
             when(manager.prepareUpload("org", path, null))
-                    .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L)));
+                    .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L, null)));
             when(manager.upsert("org", path, "text/plain;charset=us-ascii", null, data)).thenReturn(OperationResult.CREATED);
             when(manager.delete("org", path)).thenReturn(OperationResult.DELETED);
             var response = dispatch(manager, MockHttpRequest.get("/api/v1/org/org/formfiles/" + path));
@@ -156,21 +158,113 @@ class CustomFormFileResourceTest {
     }
 
     @Test
+    void servesCacheableFilesWithValidator() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.get("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PRIVATE, "7"));
+
+        var response = dispatch(manager, cacheConfig(true, Duration.ofHours(1)), MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg"));
+
+        assertEquals(200, response.getStatus());
+        assertEquals("private, max-age=3600", response.getOutputHeaders().getFirst("Cache-Control"));
+        assertEquals("\"7-4\"", response.getOutputHeaders().getFirst("ETag"));
+        verify(manager, never()).getMetadata(any(), any());
+    }
+
+    @Test
+    void cachesPublicFilesTheSameWay() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.get("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PUBLIC, "7"));
+
+        var response = dispatch(manager, cacheConfig(true, Duration.ofMinutes(5)), MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg"));
+
+        assertEquals("private, max-age=300", response.getOutputHeaders().getFirst("Cache-Control"));
+    }
+
+    @Test
+    void returnsNotModifiedWithoutLoadingTheContent() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.getMetadata("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PRIVATE, "7", null));
+
+        var request = MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg").header("If-None-Match", "\"1-1\", W/\"7-4\"");
+        var response = dispatch(manager, cacheConfig(true, Duration.ofHours(1)), request);
+
+        assertEquals(304, response.getStatus());
+        assertEquals("\"7-4\"", response.getOutputHeaders().getFirst("ETag"));
+        assertEquals("private, max-age=3600", response.getOutputHeaders().getFirst("Cache-Control"));
+        verify(manager, never()).get(any(), any());
+    }
+
+    @Test
+    void returnsNewContentWhenTheValidatorDoesNotMatch() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.getMetadata("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PRIVATE, "8", null));
+        when(manager.get("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PRIVATE, "8"));
+
+        var request = MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg").header("If-None-Match", "\"7-4\"");
+        var response = dispatch(manager, cacheConfig(true, Duration.ofHours(1)), request);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("\"8-4\"", response.getOutputHeaders().getFirst("ETag"));
+        assertArrayEquals("data".getBytes(StandardCharsets.UTF_8), response.getOutput());
+    }
+
+    @Test
+    void doesNotRevealFilesTheUserCanNoLongerRead() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.getMetadata("org", "logo.svg"))
+                .thenThrow(new ConcordApplicationException("denied", jakarta.ws.rs.core.Response.Status.FORBIDDEN));
+
+        var request = MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg").header("If-None-Match", "\"7-4\"");
+
+        var response = dispatch(manager, cacheConfig(true, Duration.ofHours(1)), request);
+
+        assertEquals(403, response.getStatus());
+        assertNull(response.getOutputHeaders().getFirst("ETag"));
+        verify(manager, never()).get(any(), any());
+    }
+
+    @Test
+    void doesNotAllowCachingWhenDisabled() throws Exception {
+        var manager = mock(CustomFormFileManager.class);
+        when(manager.get("org", "logo.svg")).thenReturn(entry(CustomFormFileVisibility.PRIVATE, "7"));
+
+        var request = MockHttpRequest.get("/api/v1/org/org/formfiles/logo.svg").header("If-None-Match", "\"7-4\"");
+        var response = dispatch(manager, cacheConfig(false, Duration.ofHours(1)), request);
+
+        assertEquals(200, response.getStatus());
+        assertEquals("no-store", response.getOutputHeaders().getFirst("Cache-Control"));
+        assertNull(response.getOutputHeaders().getFirst("ETag"));
+        verify(manager, never()).getMetadata(any(), any());
+    }
+
+    @Test
     void managementRoutesHandleNestedReservedLookingPaths() throws Exception {
         var manager = mock(CustomFormFileManager.class);
         var path = "folder/access/bulk";
-        when(manager.getCapacity("org")).thenReturn(new CustomFormFileCapacity(1, 10));
+        when(manager.getCapacity("org")).thenReturn(new CustomFormFileCapacity(1, 10, 1, 10));
+        when(manager.getAccessLevel("org", path)).thenReturn(java.util.List.of());
         when(manager.updateVisibility("org", path, CustomFormFileVisibility.PUBLIC)).thenReturn(OperationResult.UPDATED);
         when(manager.rename("org", path, "new/path")).thenReturn(OperationResult.UPDATED);
+        when(manager.updateAccessLevel(eq("org"), eq(path), anyCollection(), anyBoolean())).thenReturn(OperationResult.UPDATED);
+
         var base = "/api/v1/org/org/formfiles-management/";
         assertEquals(200, dispatch(manager, MockHttpRequest.get(base + "capacity")).getStatus());
+        assertEquals(200, dispatch(manager, MockHttpRequest.get(base + "access/" + path)).getStatus());
         assertEquals(200, dispatch(manager, MockHttpRequest.post(base + "visibility/" + path)
                 .contentType(MediaType.APPLICATION_JSON).content(stream("\"PUBLIC\""))).getStatus());
         assertEquals(200, dispatch(manager, MockHttpRequest.post(base + "rename/" + path)
                 .contentType(MediaType.APPLICATION_JSON).content(stream("{\"path\":\"new/path\"}"))).getStatus());
+        assertEquals(200, dispatch(manager, MockHttpRequest.post(base + "access/" + path)
+                .contentType(MediaType.APPLICATION_JSON).content(stream("{\"teamName\":\"team\",\"level\":\"READER\"}"))).getStatus());
+        assertEquals(200, dispatch(manager, MockHttpRequest.post(base + "access-bulk/" + path)
+                .contentType(MediaType.APPLICATION_JSON).content(stream("[]"))).getStatus());
+
         verify(manager).getCapacity("org");
+        verify(manager).getAccessLevel("org", path);
         verify(manager).updateVisibility("org", path, CustomFormFileVisibility.PUBLIC);
         verify(manager).rename("org", path, "new/path");
+        verify(manager).updateAccessLevel(eq("org"), eq(path), anyCollection(), eq(false));
+        verify(manager).updateAccessLevel(eq("org"), eq(path), anyCollection(), eq(true));
         verifyNoMoreInteractions(manager);
     }
 
@@ -178,7 +272,7 @@ class CustomFormFileResourceTest {
     void rejectsOversizedRequestAndFile() {
         var manager = mock(CustomFormFileManager.class);
         when(manager.prepareUpload("org", "image.svg", null))
-                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 4L)));
+                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 4L, null)));
         when(manager.upsert(eq("org"), eq("image.svg"), eq("image/svg+xml"), isNull(), any(byte[].class)))
                 .thenThrow(new ValidationErrorsException("storage quota exceeded"));
         var fileTooLarge = part("file", "image/svg+xml", "12345") + "--boundary--\r\n";
@@ -194,7 +288,7 @@ class CustomFormFileResourceTest {
     void enforcesMultipartOverheadAtExactBoundary() throws Exception {
         var manager = mock(CustomFormFileManager.class);
         when(manager.prepareUpload("org", "image.svg", null))
-                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L)));
+                .thenReturn(new FormFileStoragePolicy(FormFileStorageRule.of(null, 100L, null)));
         var data = "123".getBytes(StandardCharsets.UTF_8);
         when(manager.upsert("org", "image.svg", "image/svg+xml", null, data)).thenReturn(OperationResult.CREATED);
         var prefix = part("file", "image/svg+xml", "123")
@@ -210,14 +304,34 @@ class CustomFormFileResourceTest {
     }
 
     private static CustomFormFileResource resource(CustomFormFileManager manager) {
-        return new CustomFormFileResource(manager);
+        return new CustomFormFileResource(manager, mock(CustomFormFileAccessConfiguration.class));
+    }
+
+    private static CustomFormFileAccessConfiguration cacheConfig(boolean enabled, Duration maxAge) {
+        var cfg = mock(CustomFormFileAccessConfiguration.class);
+        when(cfg.isClientCacheEnabled()).thenReturn(enabled);
+        when(cfg.getClientCacheMaxAge()).thenReturn(maxAge);
+        return cfg;
+    }
+
+    private static CustomFormFileEntry entry(CustomFormFileVisibility visibility, String version) {
+        return entry(visibility, version, "data".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static CustomFormFileEntry entry(CustomFormFileVisibility visibility, String version, byte[] data) {
+        return new CustomFormFileEntry("logo.svg", "image/svg+xml", 4, visibility, data, version);
     }
 
     private static MockHttpResponse dispatch(CustomFormFileManager manager, MockHttpRequest request) {
+        return dispatch(manager, mock(CustomFormFileAccessConfiguration.class), request);
+    }
+
+    private static MockHttpResponse dispatch(CustomFormFileManager manager, CustomFormFileAccessConfiguration cfg,
+                                             MockHttpRequest request) {
         var providers = new ResteasyProviderFactoryImpl();
         RegisterBuiltin.register(providers);
         var dispatcher = new SynchronousDispatcher(providers);
-        dispatcher.getRegistry().addSingletonResource(resource(manager));
+        dispatcher.getRegistry().addSingletonResource(new CustomFormFileResource(manager, cfg));
         var response = new MockHttpResponse();
         dispatcher.invoke(request, response);
         return response;

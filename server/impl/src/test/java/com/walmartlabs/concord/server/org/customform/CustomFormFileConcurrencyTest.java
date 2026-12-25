@@ -26,6 +26,9 @@ import com.walmartlabs.concord.policyengine.PolicyEngineRules;
 import com.walmartlabs.concord.server.OperationResult;
 import com.walmartlabs.concord.server.org.OrganizationEntry;
 import com.walmartlabs.concord.server.org.OrganizationManager;
+import com.walmartlabs.concord.server.org.ResourceAccessEntry;
+import com.walmartlabs.concord.server.org.ResourceAccessLevel;
+import com.walmartlabs.concord.server.org.team.TeamDao;
 import com.walmartlabs.concord.server.policy.PolicyManager;
 import com.walmartlabs.concord.server.security.UnauthorizedException;
 import com.walmartlabs.concord.server.security.UserPrincipal;
@@ -37,6 +40,7 @@ import org.apache.shiro.subject.Subject;
 import org.apache.shiro.util.ThreadContext;
 import org.jooq.DSLContext;
 import org.jooq.SQLDialect;
+import org.jooq.exception.DataAccessException;
 import org.jooq.conf.MappedSchema;
 import org.jooq.conf.RenderMapping;
 import org.jooq.conf.Settings;
@@ -57,6 +61,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
+import static com.walmartlabs.concord.server.jooq.Tables.ORG_CUSTOM_FORM_TEAM_ACCESS;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -74,6 +79,7 @@ class CustomFormFileConcurrencyTest {
     private CustomFormFileDao secondDao;
     private CustomFormFileManager manager;
     private PolicyManager policies;
+    private TeamDao teams;
 
     @BeforeEach
     void setUp() {
@@ -90,7 +96,7 @@ class CustomFormFileConcurrencyTest {
         db.execute("create table " + schema + ".org_custom_form_files (org_id uuid not null, file_path varchar(1024) not null,"
                 + " content_type varchar(255) not null, file_size bigint not null, data bytea not null,"
                 + " visibility varchar(16) not null, owner_id uuid, updated_at timestamptz default now(), primary key (org_id, file_path))");
-        db.execute("create table " + schema + ".org_custom_form_team_access (org_id uuid, file_path varchar(1024), team_id uuid, access_level varchar(16))");
+        db.execute("create table " + schema + ".org_custom_form_team_access (org_id uuid, file_path varchar(1024), team_id uuid, access_level varchar(16), primary key (org_id, file_path, team_id))");
         db.execute("create table " + schema + ".v_user_teams (user_id uuid, team_id uuid)");
         db.execute("insert into " + schema + ".organizations (org_id) values (?)", orgId);
 
@@ -108,7 +114,8 @@ class CustomFormFileConcurrencyTest {
         when(organizations.assertAccess("org", true)).thenReturn(org);
         when(organizations.assertAccess(any(DSLContext.class), eq(orgId), eq(true))).thenReturn(org);
         policies = mock(PolicyManager.class);
-        manager = new CustomFormFileManager(organizations, null, dao, policies);
+        teams = mock(TeamDao.class);
+        manager = new CustomFormFileManager(organizations, null, teams, dao, policies);
     }
 
     @AfterEach
@@ -120,10 +127,11 @@ class CustomFormFileConcurrencyTest {
 
     @Test
     void concurrentCreatesCannotExceedSize() throws Exception {
-        setPolicy(10);
+        setPolicy(10, 10);
         var results = race(() -> upload(firstUser, "a.svg", 6), () -> upload(secondUser, "b.svg", 6));
         assertEquals(1, results.stream().filter(OperationResult.CREATED::equals).count());
         assertEquals(1, results.stream().filter(ValidationErrorsException.class::isInstance).count());
+        assertEquals(1, dao.getFileCount(orgId));
         assertEquals(6, dao.getSize(orgId));
     }
 
@@ -182,8 +190,27 @@ class CustomFormFileConcurrencyTest {
     }
 
     @Test
+    void concurrentCreatesCannotExceedCount() throws Exception {
+        setPolicy(100, 1);
+        var results = race(() -> upload(firstUser, "a.svg", 6), () -> upload(secondUser, "b.svg", 6));
+        assertEquals(1, results.stream().filter(OperationResult.CREATED::equals).count());
+        assertEquals(1, results.stream().filter(ValidationErrorsException.class::isInstance).count());
+        assertEquals(1, dao.getFileCount(orgId));
+        assertEquals(6, dao.getSize(orgId));
+    }
+
+    @Test
+    void simultaneousCreateOfSamePathDoesNotReplaceAnotherUsersFile() throws Exception {
+        setPolicy(100, 10);
+        var results = race(() -> upload(firstUser, "same.svg", 1), () -> upload(secondUser, "same.svg", 2));
+        assertEquals(1, results.stream().filter(OperationResult.CREATED::equals).count());
+        assertEquals(1, results.stream().filter(UnauthorizedException.class::isInstance).count());
+        assertEquals(1, dao.getFileCount(orgId));
+    }
+
+    @Test
     void replacementUsesCurrentSizeUnderLock() throws Exception {
-        setPolicy(10);
+        setPolicy(10, 10);
         assertEquals(OperationResult.CREATED, upload(firstUser, "existing.svg", 4));
         assertEquals(OperationResult.CREATED, upload(firstUser, "other.svg", 5));
         var results = race(() -> upload(firstUser, "existing.svg", 5), () -> upload(firstUser, "existing.svg", 6));
@@ -192,9 +219,153 @@ class CustomFormFileConcurrencyTest {
         assertEquals(10, dao.getSize(orgId));
     }
 
-    private void setPolicy(long maxSize) {
+    @Test
+    void uploadRechecksRevokedAccessAfterPreflight() {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "existing.svg", 4));
+        var teamId = UUID.randomUUID();
+        var db = DSL.using(admin, SQLDialect.POSTGRES);
+        db.execute("insert into " + schema + ".org_custom_form_team_access values (?, ?, ?, ?)",
+                orgId, "existing.svg", teamId, "WRITER");
+        db.execute("insert into " + schema + ".v_user_teams values (?, ?)", secondUser, teamId);
+
+        asUser(secondUser, () -> {
+            manager.prepareUpload("org", "existing.svg", null);
+            dao.withOrganizationLock(orgId, tx -> {
+                tx.deleteFrom(ORG_CUSTOM_FORM_TEAM_ACCESS)
+                        .where(ORG_CUSTOM_FORM_TEAM_ACCESS.ORG_ID.eq(orgId)).execute();
+                return null;
+            });
+            assertThrows(UnauthorizedException.class,
+                    () -> manager.upsert("org", "existing.svg", "image/svg+xml", null, new byte[1]));
+            return null;
+        });
+        assertEquals(4, dao.getSize(orgId));
+    }
+
+    @Test
+    void makingPublicClearsRulesAndPrivateDoesNotRestoreThem() {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "file.svg", 4));
+        var teamId = addTeamRule("file.svg");
+        asUser(firstUser, () -> {
+            assertEquals(OperationResult.UPDATED, manager.updateVisibility("org", "file.svg", CustomFormFileVisibility.PUBLIC));
+            assertEquals(CustomFormFileVisibility.PUBLIC, dao.getMetadata(orgId, "file.svg").visibility());
+            assertEquals(0, accessRuleCount("file.svg"));
+            when(teams.getOrgId(teamId)).thenReturn(orgId);
+            var entry = new ResourceAccessEntry(teamId, null, null, ResourceAccessLevel.READER);
+            assertThrows(ValidationErrorsException.class,
+                    () -> manager.updateAccessLevel("org", "file.svg", List.of(entry), false));
+            assertThrows(ValidationErrorsException.class,
+                    () -> manager.updateAccessLevel("org", "file.svg", List.of(entry), true));
+            assertEquals(OperationResult.UPDATED, manager.updateAccessLevel("org", "file.svg", List.of(), true));
+            assertEquals(OperationResult.UPDATED, manager.updateVisibility("org", "file.svg", CustomFormFileVisibility.PRIVATE));
+            return null;
+        });
+        assertEquals(0, accessRuleCount("file.svg"));
+    }
+
+    @Test
+    void publicUploadClearsRulesAndFailedUploadPreservesThem() {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "file.svg", 4));
+        addTeamRule("file.svg");
+        asUser(firstUser, () -> {
+            assertThrows(ValidationErrorsException.class, () -> manager.upsert(
+                    "org", "file.svg", "image/svg+xml", CustomFormFileVisibility.PUBLIC, new byte[101]));
+            assertEquals(1, accessRuleCount("file.svg"));
+            assertEquals(CustomFormFileVisibility.PRIVATE, dao.getMetadata(orgId, "file.svg").visibility());
+            assertEquals(OperationResult.UPDATED, manager.upsert(
+                    "org", "file.svg", "image/svg+xml", CustomFormFileVisibility.PUBLIC, new byte[4]));
+            return null;
+        });
+        assertEquals(CustomFormFileVisibility.PUBLIC, dao.getMetadata(orgId, "file.svg").visibility());
+        assertEquals(0, accessRuleCount("file.svg"));
+    }
+
+    @Test
+    void writerCannotMakePrivateFilePublicOrClearItsRules() {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "file.svg", 4));
+        var teamId = addTeamRule("file.svg");
+        var db = DSL.using(admin, SQLDialect.POSTGRES);
+        db.execute("update " + schema + ".org_custom_form_team_access set access_level = 'WRITER' where team_id = ?", teamId);
+        db.execute("insert into " + schema + ".v_user_teams values (?, ?)", secondUser, teamId);
+        asUser(secondUser, () -> {
+            assertThrows(UnauthorizedException.class,
+                    () -> manager.updateVisibility("org", "file.svg", CustomFormFileVisibility.PUBLIC));
+            assertThrows(UnauthorizedException.class, () -> manager.upsert(
+                    "org", "file.svg", "image/svg+xml", CustomFormFileVisibility.PUBLIC, new byte[2]));
+            return null;
+        });
+        assertEquals(CustomFormFileVisibility.PRIVATE, dao.getMetadata(orgId, "file.svg").visibility());
+        assertEquals(1, accessRuleCount("file.svg"));
+    }
+
+    @Test
+    void failedVisibilityAndUploadUpdatesRollBackRuleRemoval() {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "file.svg", 4));
+        addTeamRule("file.svg");
+        DSL.using(admin, SQLDialect.POSTGRES).execute("alter table " + schema
+                + ".org_custom_form_files add constraint private_only check (visibility = 'PRIVATE')");
+        asUser(firstUser, () -> {
+            assertThrows(DataAccessException.class,
+                    () -> manager.updateVisibility("org", "file.svg", CustomFormFileVisibility.PUBLIC));
+            assertEquals(1, accessRuleCount("file.svg"));
+            assertThrows(DataAccessException.class, () -> manager.upsert(
+                    "org", "file.svg", "image/svg+xml", CustomFormFileVisibility.PUBLIC, new byte[2]));
+            return null;
+        });
+        assertEquals(CustomFormFileVisibility.PRIVATE, dao.getMetadata(orgId, "file.svg").visibility());
+        assertEquals(4, dao.getMetadata(orgId, "file.svg").size());
+        assertEquals(1, accessRuleCount("file.svg"));
+    }
+
+    @Test
+    void publicTransitionAndTeamGrantCannotLeaveRulesOnPublicFile() throws Exception {
+        assertPublicTransitionAndTeamGrant(false);
+    }
+
+    @Test
+    void publicUploadAndTeamGrantCannotLeaveRulesOnPublicFile() throws Exception {
+        assertPublicTransitionAndTeamGrant(true);
+    }
+
+    private void assertPublicTransitionAndTeamGrant(boolean viaUpload) throws Exception {
+        setPolicy(100, 10);
+        assertEquals(OperationResult.CREATED, upload(firstUser, "file.svg", 4));
+        var teamId = UUID.randomUUID();
+        when(teams.getOrgId(teamId)).thenReturn(orgId);
+        var entry = new ResourceAccessEntry(teamId, null, null, ResourceAccessLevel.READER);
+        var results = race(
+                () -> asUser(firstUser, () -> viaUpload
+                        ? manager.upsert("org", "file.svg", "image/svg+xml", CustomFormFileVisibility.PUBLIC, new byte[2])
+                        : manager.updateVisibility("org", "file.svg", CustomFormFileVisibility.PUBLIC)),
+                () -> asUser(firstUser, () -> manager.updateAccessLevel("org", "file.svg", List.of(entry), false)));
+        assertEquals(OperationResult.UPDATED, results.getFirst());
+        assertTrue(results.get(1) == OperationResult.UPDATED || results.get(1) instanceof ValidationErrorsException);
+        assertEquals(CustomFormFileVisibility.PUBLIC, dao.getMetadata(orgId, "file.svg").visibility());
+        assertEquals(0, accessRuleCount("file.svg"));
+    }
+
+    private UUID addTeamRule(String path) {
+        var teamId = UUID.randomUUID();
+        DSL.using(admin, SQLDialect.POSTGRES).execute(
+                "insert into " + schema + ".org_custom_form_team_access values (?, ?, ?, ?)",
+                orgId, path, teamId, "READER");
+        return teamId;
+    }
+
+    private int accessRuleCount(String path) {
+        return DSL.using(admin, SQLDialect.POSTGRES).fetchCount(DSL.table(DSL.name(schema, "org_custom_form_team_access")),
+                DSL.field(DSL.name("org_id"), UUID.class).eq(orgId)
+                        .and(DSL.field(DSL.name("file_path"), String.class).eq(path)));
+    }
+
+    private void setPolicy(long maxSize, long maxFiles) {
         var rules = PolicyEngineRules.builder()
-                .formFileStorageRule(FormFileStorageRule.of(null, maxSize)).build();
+                .formFileStorageRule(FormFileStorageRule.of(null, maxSize, maxFiles)).build();
         when(policies.get(eq(orgId), isNull(), any(UUID.class))).thenReturn(new PolicyEngine(rules));
     }
 
