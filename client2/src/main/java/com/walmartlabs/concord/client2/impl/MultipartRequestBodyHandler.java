@@ -42,7 +42,9 @@ public final class MultipartRequestBodyHandler {
         for (Map.Entry<String, Object> e : data.entrySet()) {
             String k = e.getKey();
             Object v = e.getValue();
-            if (v instanceof InputStream) {
+            if (v instanceof RequestBody) {
+                b.addFormDataPart(k, null, (RequestBody) v);
+            } else if (v instanceof InputStream) {
                 b.addFormDataPart(k, null, new InputStreamRequestBody((InputStream) v));
             } else if (v instanceof byte[]) {
                 b.addFormDataPart(k, null, RequestBody.create(ContentType.APPLICATION_OCTET_STREAM, (byte[]) v));
