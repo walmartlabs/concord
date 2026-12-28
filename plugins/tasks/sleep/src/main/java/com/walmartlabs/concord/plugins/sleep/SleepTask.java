@@ -63,8 +63,8 @@ public class SleepTask implements Task {
 
         TaskResult taskResult = new SleepTaskCommon(suspender)
                 .execute(new TaskParams(cfg));
-        if (taskResult instanceof TaskResult.SuspendResult) {
-            ctx.suspend(((TaskResult.SuspendResult) taskResult).eventName());
+        if (taskResult instanceof TaskResult.SuspendResult suspendResult) {
+            ctx.suspend(suspendResult.eventName());
         }
     }
 

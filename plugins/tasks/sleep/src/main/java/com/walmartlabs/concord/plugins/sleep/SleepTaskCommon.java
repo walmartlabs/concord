@@ -60,7 +60,7 @@ public class SleepTaskCommon {
                 return TaskResult.success();
             }
             log.info("Sleeping until {}...", sleepUntil);
-            return suspender.get().suspend(sleepUntil);
+            return suspender.get().suspend(sleepUntil, input.resumeEvent());
         } else {
             long sleepTime = toSleepDuration(duration, until);
             if (sleepTime <= 0) {
