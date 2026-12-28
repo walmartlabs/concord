@@ -20,6 +20,7 @@ package com.walmartlabs.concord.server.process.waits;
  * =====
  */
 
+import com.codahale.metrics.Counter;
 import com.codahale.metrics.Histogram;
 import com.codahale.metrics.MetricRegistry;
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -67,6 +68,7 @@ public class ProcessWaitWatchdog implements ScheduledTask {
     private final PayloadManager payloadManager;
     private final Map<WaitType, ProcessWaitHandler<AbstractWaitCondition>> processWaitHandlers;
     private final Histogram waitItemsHistogram;
+    private final Counter skippedItemsCounter;
 
     @Inject
     @SuppressWarnings({"unchecked", "rawtypes"})
@@ -88,6 +90,7 @@ public class ProcessWaitWatchdog implements ScheduledTask {
 
         handlers.forEach(h -> this.processWaitHandlers.put(h.getType(), h));
         this.waitItemsHistogram = metricRegistry.histogram("process-wait-watchdog-items");
+        this.skippedItemsCounter = metricRegistry.counter("process-wait-watchdog-skipped");
     }
 
     @Override
@@ -105,19 +108,41 @@ public class ProcessWaitWatchdog implements ScheduledTask {
     public void performTask() {
         Long lastId = null;
         while (true) {
-            List<WaitingProcess> processes = dao.nextWaitItems(lastId, cfg.getPollLimit());
-            waitItemsHistogram.update(processes.size());
+            WaitPage page = dao.nextWaitItems(lastId, cfg.getPollLimit());
+            waitItemsHistogram.update(page.rowCount());
 
-            if (processes.isEmpty()) {
+            if (page.rowCount() == 0) {
                 return;
             }
 
-            processWaits(processes);
+            quarantine(page.skipped());
 
-            lastId = processes.get(processes.size() - 1).id();
+            if (!page.items().isEmpty()) {
+                processWaits(page.items());
+            }
 
-            if (processes.size() < cfg.getPollLimit()) {
+            // rows that couldn't be deserialized are skipped, but must still advance the cursor
+            lastId = page.lastId();
+
+            if (page.rowCount() < cfg.getPollLimit()) {
                 return;
+            }
+        }
+    }
+
+    /**
+     * Stops polling the rows that can't be read, otherwise they are re-read (and re-logged) on every tick.
+     * The conditions are kept in the DB for troubleshooting.
+     */
+    private void quarantine(List<SkippedRow> rows) {
+        for (SkippedRow row : rows) {
+            skippedItemsCounter.inc();
+            try {
+                boolean updated = dao.quarantine(row.processKey(), row.version());
+                log.warn("quarantine ['{}', '{}'] -> can't read the wait conditions, stopped waiting: {} ({})",
+                        row.processKey(), row.id(), row.error(), updated ? "done" : "row was changed concurrently");
+            } catch (Exception e) {
+                log.warn("quarantine ['{}', '{}'] -> error", row.processKey(), row.id(), e);
             }
         }
     }
@@ -261,9 +286,42 @@ public class ProcessWaitWatchdog implements ScheduledTask {
         }
     }
 
+    /**
+     * @param items    successfully deserialized items
+     * @param skipped  rows that couldn't be deserialized
+     * @param lastId   the ID of the last row read, including the skipped ones
+     * @param rowCount the number of rows read, including the skipped ones
+     */
+    record WaitPage(List<WaitingProcess> items, List<SkippedRow> skipped, Long lastId, int rowCount) {
+    }
+
+    record SkippedRow(ProcessKey processKey, long id, long version, String error) {
+    }
+
+    static WaitPage toPage(List<Record5<UUID, OffsetDateTime, Long, JSONB, Long>> rows, ConcordObjectMapper objectMapper) {
+        List<WaitingProcess> items = new ArrayList<>(rows.size());
+        List<SkippedRow> skipped = new ArrayList<>();
+        for (var r : rows) {
+            try {
+                items.add(WaitingProcess.builder()
+                        .processKey(new ProcessKey(r.value1(), r.value2()))
+                        .id(r.value3())
+                        .waits(objectMapper.fromJSONB(r.value4(), WatchdogDao.WAIT_LIST))
+                        .version(r.value5())
+                        .build());
+            } catch (Exception e) {
+                // one bad row must not block the rest of the batch
+                skipped.add(new SkippedRow(new ProcessKey(r.value1(), r.value2()), r.value3(), r.value5(), e.getMessage()));
+            }
+        }
+
+        Long lastId = rows.isEmpty() ? null : rows.get(rows.size() - 1).value3();
+        return new WaitPage(items, skipped, lastId, rows.size());
+    }
+
     private static class WatchdogDao extends AbstractDao {
 
-        private static final TypeReference<List<AbstractWaitCondition>> WAIT_LIST = new TypeReference<List<AbstractWaitCondition>>() {
+        static final TypeReference<List<AbstractWaitCondition>> WAIT_LIST = new TypeReference<List<AbstractWaitCondition>>() {
         };
 
         private final ConcordObjectMapper objectMapper;
@@ -274,8 +332,18 @@ public class ProcessWaitWatchdog implements ScheduledTask {
             this.objectMapper = objectMapper;
         }
 
+        public boolean quarantine(ProcessKey processKey, long version) {
+            return txResult(tx -> tx.update(PROCESS_WAIT_CONDITIONS)
+                    .set(PROCESS_WAIT_CONDITIONS.IS_WAITING, false)
+                    .set(PROCESS_WAIT_CONDITIONS.VERSION, PROCESS_WAIT_CONDITIONS.VERSION.plus(1))
+                    .where(PROCESS_WAIT_CONDITIONS.INSTANCE_ID.eq(processKey.getInstanceId())
+                            .and(PROCESS_WAIT_CONDITIONS.INSTANCE_CREATED_AT.eq(processKey.getCreatedAt()))
+                            .and(PROCESS_WAIT_CONDITIONS.VERSION.eq(version)))
+                    .execute() > 0);
+        }
+
         @WithTimer
-        public List<WaitingProcess> nextWaitItems(Long lastId, int pollLimit) {
+        public WaitPage nextWaitItems(Long lastId, int pollLimit) {
             return txResult(tx -> {
                 ProcessWaitConditions w = PROCESS_WAIT_CONDITIONS.as("w");
 
@@ -292,14 +360,11 @@ public class ProcessWaitWatchdog implements ScheduledTask {
                     s.and(w.ID_SEQ.greaterThan(lastId));
                 }
 
-                return s.orderBy(w.ID_SEQ)
+                List<Record5<UUID, OffsetDateTime, Long, JSONB, Long>> rows = s.orderBy(w.ID_SEQ)
                         .limit(pollLimit)
-                        .fetch(r -> WaitingProcess.builder()
-                                .processKey(new ProcessKey(r.value1(), r.value2()))
-                                .id(r.value3())
-                                .waits(objectMapper.fromJSONB(r.value4(), WAIT_LIST))
-                                .version(r.value5())
-                                .build());
+                        .fetch();
+
+                return toPage(rows, objectMapper);
             });
         }
     }

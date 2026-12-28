@@ -46,3 +46,8 @@ Server and server plugin types that currently require explicit binding using `Mu
 - ServletContextListener
 - ServletHolder
 - UserInfoProvider
+
+## Tests
+
+Truncate timestamps to microseconds (`.truncatedTo(ChronoUnit.MICROS)`) when a test builds a `ProcessKey` or other object from `OffsetDateTime.now()`/`Instant.now()`.
+`ProcessKey` rejects sub-microsecond values. macOS clocks have microsecond precision, but Linux CI has nanosecond precision, so such tests pass locally and fail in CI.
