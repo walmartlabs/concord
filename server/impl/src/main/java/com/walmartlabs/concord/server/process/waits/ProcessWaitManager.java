@@ -27,6 +27,8 @@ import com.walmartlabs.concord.server.process.ProcessEntry.ProcessWaitEntry;
 import com.walmartlabs.concord.server.process.event.NewProcessEvent;
 import com.walmartlabs.concord.server.process.event.ProcessEventManager;
 import com.walmartlabs.concord.server.sdk.ProcessKey;
+import com.walmartlabs.concord.server.sdk.ConcordApplicationException;
+import jakarta.ws.rs.core.Response.Status;
 import org.jooq.DSLContext;
 
 import javax.inject.Inject;
@@ -37,6 +39,9 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 public class ProcessWaitManager {
+
+    public static final int MAX_RESUME_EVENT_LENGTH = 64;
+    public static final int MAX_LOCK_NAME_LENGTH = 128;
 
     private final ProcessWaitDao processWaitDao;
     private final ConcordObjectMapper objectMapper;
@@ -72,6 +77,8 @@ public class ProcessWaitManager {
      * Add the process' wait conditions. Adds a wait condition history event.
      */
     public void addWait(DSLContext tx, ProcessKey processKey, AbstractWaitCondition wait) {
+        assertValid(wait);
+
         processWaitDao.addWait(tx, processKey, wait);
 
         eventManager.event(tx, Collections.singletonList(buildEvent(processKey, Collections.singletonList(wait), "add")));
@@ -86,6 +93,29 @@ public class ProcessWaitManager {
             eventManager.event(tx, buildEvent(processKey, waits, "set"));
         }
         return updated;
+    }
+
+    private static void assertValid(AbstractWaitCondition wait) {
+        switch (wait) {
+            case ProcessSleepCondition c -> assertName("resumeEvent", c.resumeEvent(), MAX_RESUME_EVENT_LENGTH);
+            case ProcessCompletionCondition c -> {
+                if (c.resumeEvent() != null) {
+                    assertName("resumeEvent", c.resumeEvent(), MAX_RESUME_EVENT_LENGTH);
+                }
+            }
+            case ProcessLockCondition c -> assertName("name", c.name(), MAX_LOCK_NAME_LENGTH);
+            default -> {
+            }
+        }
+    }
+
+    private static void assertName(String field, String value, int maxLength) {
+        if (value == null || value.isBlank()) {
+            throw new ConcordApplicationException("Wait condition '" + field + "' must not be empty", Status.BAD_REQUEST);
+        }
+        if (value.length() > maxLength) {
+            throw new ConcordApplicationException("Wait condition '" + field + "' is too long, max length: " + maxLength, Status.BAD_REQUEST);
+        }
     }
 
     private NewProcessEvent buildEvent(ProcessKey processKey, List<AbstractWaitCondition> waits, String action) {
