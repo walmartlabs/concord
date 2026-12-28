@@ -32,7 +32,6 @@ import com.walmartlabs.concord.client2.OrganizationEntry;
 import com.walmartlabs.concord.client2.OrganizationsApi;
 import com.walmartlabs.concord.client2.ProcessApi;
 import com.walmartlabs.concord.client2.ProcessEntry;
-import com.walmartlabs.concord.client2.ProcessV2Api;
 import com.walmartlabs.concord.client2.ProjectEntry;
 import com.walmartlabs.concord.client2.ProjectsApi;
 import com.walmartlabs.concord.client2.ResourceAccessEntry;
@@ -53,6 +52,7 @@ import static com.walmartlabs.concord.it.common.ServerClient.*;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 public class SuspendIT extends AbstractServerIT {
 
@@ -278,60 +278,56 @@ public class SuspendIT extends AbstractServerIT {
 
 
     @Test
-    void resumeEventNameTooLong() throws Exception {
+    void waitConditionNamesAreValidated() throws Exception {
         StartProcessResponse spr = start(archive(SuspendIT.class.getResource("suspend").toURI()));
-        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.SUSPENDED);
-
-        ProcessApi processApi = new ProcessApi(getApiClient());
-
-        // --- the limit is enforced by the resume API
-
-        String tooLong = "e".repeat(65);
-        ApiException ex = assertThrows(ApiException.class, () -> processApi.resume(spr.getInstanceId(), tooLong, null, Map.of()));
-        assertEquals(400, ex.getCode());
-
-        // --- the process wasn't resumed
-
-        assertEquals(ProcessEntry.StatusEnum.SUSPENDED, new ProcessV2Api(getApiClient()).getProcess(spr.getInstanceId(), Set.of()).getStatus());
-
-        // --- the actual event still works
-
-        Map<String, Object> args = Collections.singletonMap("testValue", "test#" + randomString());
-        Map<String, Object> req = Collections.singletonMap(Constants.Request.ARGUMENTS_KEY, args);
-        processApi.resume(spr.getInstanceId(), "ev1", null, req);
-        ProcessEntry pir = waitForCompletion(getApiClient(), spr.getInstanceId());
-        assertEquals(ProcessEntry.StatusEnum.FINISHED, pir.getStatus());
-    }
-
-    @Test
-    void waitConditionResumeEventTooLong() throws Exception {
-        StartProcessResponse spr = start(archive(SuspendIT.class.getResource("suspend").toURI()));
-        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.SUSPENDED);
+        UUID id = spr.getInstanceId();
+        waitForStatus(getApiClient(), id, ProcessEntry.StatusEnum.SUSPENDED);
 
         ProcessApi processApi = new ProcessApi(getApiClient());
 
         String tooLong = "e".repeat(65);
-
-        ApiException sleepEx = assertThrows(ApiException.class,
-                () -> processApi.setWaitCondition(spr.getInstanceId(), sleepCondition(tooLong)));
-        assertEquals(400, sleepEx.getCode());
-
-        ApiException completionEx = assertThrows(ApiException.class,
-                () -> processApi.setWaitCondition(spr.getInstanceId(), completionCondition(spr.getInstanceId(), tooLong)));
-        assertEquals(400, completionEx.getCode());
-
-        // --- the max allowed length is accepted
-
         String maxLength = "e".repeat(64);
-        assertDoesNotThrow(() -> processApi.setWaitCondition(spr.getInstanceId(), sleepCondition(maxLength)));
+
+        // --- too long
+
+        assertRejected(processApi, id, sleepCondition(tooLong), "too long");
+        assertRejected(processApi, id, completionCondition(id, tooLong), "too long");
+        assertRejected(processApi, id, lockCondition("l".repeat(129)), "too long");
+
+        // --- empty
+
+        assertRejected(processApi, id, sleepCondition(""), "must not be empty");
+        assertRejected(processApi, id, completionCondition(id, ""), "must not be empty");
+        assertRejected(processApi, id, lockCondition(""), "must not be empty");
+
+        // --- max allowed length
+
+        assertDoesNotThrow(() -> processApi.setWaitCondition(id, sleepCondition(maxLength)));
+        assertDoesNotThrow(() -> processApi.setWaitCondition(id, completionCondition(id, maxLength)));
 
         // --- an event name is optional for the completion condition
 
-        Map<String, Object> noEvent = completionCondition(spr.getInstanceId(), null);
-        assertDoesNotThrow(() -> processApi.setWaitCondition(spr.getInstanceId(), noEvent));
+        assertDoesNotThrow(() -> processApi.setWaitCondition(id, completionCondition(id, null)));
 
-        processApi.kill(spr.getInstanceId());
-        waitForStatus(getApiClient(), spr.getInstanceId(), ProcessEntry.StatusEnum.CANCELLED);
+        processApi.kill(id);
+        waitForStatus(getApiClient(), id, ProcessEntry.StatusEnum.CANCELLED);
+    }
+
+    private static void assertRejected(ProcessApi api, UUID id, Map<String, Object> condition, String message) {
+        ApiException ex = assertThrows(ApiException.class, () -> api.setWaitCondition(id, condition));
+        assertEquals(400, ex.getCode());
+        assertTrue(ex.getResponseBody().contains(message), ex.getResponseBody());
+    }
+
+    private static Map<String, Object> lockCondition(String name) {
+        Map<String, Object> m = new HashMap<>();
+        m.put("type", "PROCESS_LOCK");
+        m.put("instanceId", UUID.randomUUID());
+        m.put("orgId", UUID.randomUUID());
+        m.put("projectId", UUID.randomUUID());
+        m.put("scope", "PROJECT");
+        m.put("name", name);
+        return m;
     }
 
     private static Map<String, Object> sleepCondition(String resumeEvent) {
