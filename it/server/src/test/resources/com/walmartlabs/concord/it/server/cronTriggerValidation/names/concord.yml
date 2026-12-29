@@ -1,0 +1,15 @@
+configuration:
+  runtime: "concord-v2"
+
+flows:
+  onCron:
+    - log: "Hello from cron"
+
+triggers:
+  - cron:
+      spec: "15 4 1 JAN *"
+      entryPoint: onCron
+  - cron:
+      spec: "15 4 * Feb-Mar sun"
+      timezone: "America/Toronto"
+      entryPoint: onCron

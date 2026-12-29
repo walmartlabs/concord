@@ -108,8 +108,9 @@ public class ProcessCheckpointManager {
                 stateManager.tx(tx -> {
                     stateManager.deleteDirectory(tx, processKey, Constants.Files.CONCORD_SYSTEM_DIR_NAME, ignoreRestorePaths);
                     stateManager.deleteDirectory(tx, processKey, Constants.Files.JOB_ATTACHMENTS_DIR_NAME);
-                    stateManager.importPath(tx, processKey, null, extractedDir.path(),
-                            (p, attrs) -> !ignoreRestorePaths.contains(p.getFileName().toString()));
+                    Path root = extractedDir.path();
+                    stateManager.importPath(tx, processKey, null, root,
+                            (p, attrs) -> !isIgnoredRestorePath(root, p, ignoreRestorePaths));
                 });
 
                 Map<String, Object> out = OutVariablesUtils.read(extractedDir.path().resolve(Constants.Files.JOB_ATTACHMENTS_DIR_NAME));
@@ -177,6 +178,17 @@ public class ProcessCheckpointManager {
                     .eventName(eventName)
                     .build();
         }
+    }
+
+    /**
+     * Checks if the file must be skipped when restoring a checkpoint.
+     * The file path is converted to a normalized, {@code /}-separated path relative
+     * to the checkpoint's root, i.e. the same format as the process state's {@code ITEM_PATH}.
+     */
+    static boolean isIgnoredRestorePath(Path root, Path file, Set<String> ignoredPaths) {
+        String relative = root.relativize(file).normalize().toString()
+                .replace(root.getFileSystem().getSeparator(), "/");
+        return ignoredPaths.contains(relative);
     }
 
     private String readCheckpointEventName(Path checkpointDir) throws IOException {

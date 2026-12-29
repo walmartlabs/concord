@@ -26,6 +26,10 @@ import org.apache.shiro.realm.ldap.LdapContextFactory;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import javax.naming.CompositeName;
+import javax.naming.InvalidNameException;
+import javax.naming.Name;
+import javax.naming.NameNotFoundException;
 import javax.naming.NamingEnumeration;
 import javax.naming.NamingException;
 import javax.naming.directory.Attribute;
@@ -33,6 +37,7 @@ import javax.naming.directory.Attributes;
 import javax.naming.directory.SearchControls;
 import javax.naming.directory.SearchResult;
 import javax.naming.ldap.LdapContext;
+import javax.naming.ldap.LdapName;
 import java.util.*;
 import java.util.function.Function;
 
@@ -143,21 +148,25 @@ public class LdapManagerImpl implements LdapManager {
 
     @Override
     public LdapPrincipal getPrincipalByDn(String dn) throws NamingException {
-        int idx = dn.indexOf(",");
-        if (idx < 0 || idx + 1 > dn.length()) {
-            throw new IllegalArgumentException("Invalid LDAP DN: " + dn);
-        }
-
-        String searchDn = dn.substring(0, idx);
-        String baseDn = dn.substring(idx + 1);
+        // the DN is untrusted input: it is only ever used as a search base (never as a filter)
+        // and must be located under the configured search base
+        validateDn(dn, cfg.getSearchBase());
 
         LdapContext ctx = null;
         try {
             ctx = ctxFactory.getSystemLdapContext();
             return getPrincipal(new SearchFn(ctx) {
                 @Override
+                public int searchScope() {
+                    return SearchControls.OBJECT_SCOPE;
+                }
+
+                @Override
                 public NamingEnumeration<SearchResult> lookup(SearchControls ctls) throws NamingException {
-                    return ctx.search(baseDn, searchDn, ctls);
+                    // CompositeName with a single component, so that characters like '/' in the DN are not
+                    // interpreted as JNDI name separators
+                    Name name = new CompositeName().add(dn);
+                    return ctx.search(name, "(objectClass=*)", ctls);
                 }
 
                 @Override
@@ -166,11 +175,51 @@ public class LdapManagerImpl implements LdapManager {
                     throw new RuntimeException("LDAP error, non unique result found for DN: '" + dn + "'.");
                 }
             });
+        } catch (NameNotFoundException e) {
+            log.warn("getPrincipalByDn ['{}'] -> entry not found", dn);
+            return null;
         } catch (Exception e) {
             log.warn("getPrincipalByDn ['{}'] -> error while retrieving LDAP data: {}", dn, e.getMessage(), e);
             throw e;
         } finally {
             LdapUtils.closeContext(ctx);
+        }
+    }
+
+    /**
+     * Makes sure that the DN is syntactically valid and is located under the configured search base.
+     *
+     * @throws IllegalArgumentException if the DN is invalid or outside the search base
+     */
+    static void validateDn(String dn, String searchBase) {
+        if (dn == null || dn.isBlank()) {
+            throw new IllegalArgumentException("Invalid LDAP DN: empty value");
+        }
+
+        LdapName name;
+        try {
+            name = new LdapName(dn);
+        } catch (InvalidNameException e) {
+            throw new IllegalArgumentException("Invalid LDAP DN: " + dn);
+        }
+
+        if (name.isEmpty()) {
+            throw new IllegalArgumentException("Invalid LDAP DN: " + dn);
+        }
+
+        if (searchBase == null || searchBase.isBlank()) {
+            return;
+        }
+
+        LdapName base;
+        try {
+            base = new LdapName(searchBase);
+        } catch (InvalidNameException e) {
+            throw new IllegalStateException("Invalid LDAP search base: " + searchBase);
+        }
+
+        if (!name.startsWith(base)) {
+            throw new IllegalArgumentException("LDAP DN is outside of the configured search base: " + dn);
         }
     }
 
@@ -204,7 +253,7 @@ public class LdapManagerImpl implements LdapManager {
 
     private LdapPrincipal getPrincipal(SearchFn searchFn) throws NamingException {
         SearchControls ctls = new SearchControls();
-        ctls.setSearchScope(SearchControls.SUBTREE_SCOPE);
+        ctls.setSearchScope(searchFn.searchScope());
         if (cfg.getReturningAttributes() != null && !cfg.getReturningAttributes().isEmpty()) {
             ctls.setReturningAttributes(cfg.getReturningAttributes().toArray(new String[0]));
         }
@@ -365,6 +414,10 @@ public class LdapManagerImpl implements LdapManager {
 
         protected SearchFn(LdapContext ctx) {
             this.ctx = ctx;
+        }
+
+        public int searchScope() {
+            return SearchControls.SUBTREE_SCOPE;
         }
 
         public abstract NamingEnumeration<SearchResult> lookup(SearchControls ctls) throws NamingException;

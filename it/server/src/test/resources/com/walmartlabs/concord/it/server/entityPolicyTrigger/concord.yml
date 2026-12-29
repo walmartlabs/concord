@@ -1,0 +1,11 @@
+configuration:
+  runtime: "concord-v2"
+
+flows:
+  onCron:
+    - log: "Hello from cron"
+
+triggers:
+  - cron:
+      spec: "15 4 1 JAN *"
+      entryPoint: onCron

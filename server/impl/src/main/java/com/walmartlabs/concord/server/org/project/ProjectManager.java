@@ -169,6 +169,9 @@ public class ProjectManager {
         UserEntry owner = getOwner(entry.getOwner(), UserPrincipal.assertCurrent().getUser());
         policyManager.checkEntity(orgId, null, EntityType.PROJECT, EntityAction.CREATE, owner, PolicyUtils.projectToMap(orgId, orgName, entry));
 
+        projectRepositoryManager.checkPolicies(orgId, orgName, null, entry.getName(),
+                entry.getRepositories() != null ? entry.getRepositories().values() : null);
+
         byte[] encryptedKey = encryptedValueManager.createEncryptedSecretKey();
         Map<String, ProcessDefinition> processDefinitions = loadProcessDefinitions(orgId, null, entry);
         UUID id = projectDao.txResult(tx -> insert(tx, orgId, owner, entry, encryptedKey, processDefinitions));
@@ -248,6 +251,12 @@ public class ProjectManager {
         } else {
             rawPayloadMode = entry.getRawPayloadMode();
         }
+
+        projectRepositoryManager.checkPolicies(orgIdUpdate,
+                organizationEntry != null ? organizationEntry.getName() : prevEntry.getOrgName(),
+                projectId,
+                entry.getName() != null ? entry.getName() : prevEntry.getName(),
+                entry.getRepositories() != null ? entry.getRepositories().values() : null);
 
         Map<String, ProcessDefinition> processDefinitions = loadProcessDefinitions(e.getOrgId(), projectId, entry);
 
