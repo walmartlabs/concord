@@ -131,9 +131,10 @@ public class ProjectAccessManager {
             return true;
         }
 
-        if (orgMembersOnly || project.getVisibility() != ProjectVisibility.PUBLIC) {
+        if (orgMembersOnly || level != ResourceAccessLevel.READER || project.getVisibility() != ProjectVisibility.PUBLIC) {
             // we need to check the resource's access level if the access is limited to
-            // the organization's members or the project is not public
+            // the organization's members, the project is not public or the operation
+            // requires more than READER (public projects only grant implicit read access)
             if (!projectDao.hasAccessLevel(project.getId(), principal.getId(), ResourceAccessLevel.atLeast(level))) {
                 throw new UnauthorizedException("The current user (" + principal.getUsername() + ") doesn't have " +
                         "the necessary access level (" + level + ") to the project: " + project.getName());

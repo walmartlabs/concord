@@ -143,7 +143,7 @@ public class ProjectRepositoryManager {
     }
 
     public void delete(UUID projectId, String repoName) {
-        ProjectEntry projEntry = projectAccessManager.assertAccess(projectId, ResourceAccessLevel.WRITER, false);
+        ProjectEntry projEntry = projectAccessManager.assertAccess(projectId, ResourceAccessLevel.WRITER, true);
 
         RepositoryEntry r = repositoryDao.get(projectId, repoName);
         if (r == null) {

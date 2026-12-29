@@ -29,6 +29,8 @@ import com.walmartlabs.concord.server.events.externalevent.ExternalEventTriggerP
 import com.walmartlabs.concord.server.sdk.PartialProcessKey;
 import com.walmartlabs.concord.server.sdk.metrics.WithTimer;
 import com.walmartlabs.concord.server.sdk.rest.Resource;
+import com.walmartlabs.concord.server.security.Roles;
+import com.walmartlabs.concord.server.user.UserEntry;
 import com.walmartlabs.concord.server.user.UserManager;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -43,6 +45,7 @@ import jakarta.ws.rs.PathParam;
 import jakarta.ws.rs.core.MediaType;
 import jakarta.ws.rs.core.Response;
 import java.util.*;
+import java.util.function.Supplier;
 
 import static com.walmartlabs.concord.common.MemoSupplier.memo;
 import static java.util.Objects.requireNonNull;
@@ -112,12 +115,20 @@ public class ExternalEventResource implements Resource {
         List<ExternalEventTriggerProcessor.Result> results = new ArrayList<>();
         processors.forEach(p -> p.process(eventName, event, results));
 
+        // the "author" attribute is caller-controlled input; only admins may use it to
+        // choose the initiator of "useInitiator" triggers, everybody else runs as themselves
+        boolean trustAuthor = Roles.isAdmin();
+
         for (ExternalEventTriggerProcessor.Result r : results) {
+            Supplier<UserEntry> initiator = trustAuthor
+                    ? new EventInitiatorSupplier("author", userManager, r.event())
+                    : () -> null;
+
             Event e = Event.builder()
                     .id(eventId)
                     .name(eventName)
                     .attributes(r.event())
-                    .initiator(memo(new EventInitiatorSupplier("author", userManager, r.event())))
+                    .initiator(memo(initiator))
                     .build();
 
             List<PartialProcessKey> processKeys = executor.execute(e, initiatorResolver, r.triggers());
