@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ 'master' ]
 
+env:
+  # retry 429/503 from Maven Central (linear backoff: attempt * 5s) and cap pooled HTTP connection TTL (s)
+  MAVEN_OPTS: >-
+    -Daether.connector.http.retryHandler.count=8
+    -Daether.connector.http.connectionMaxTtl=30
+
 concurrency:
   group: ${{ github.ref }}-build
   cancel-in-progress: true
@@ -83,12 +89,17 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # the "mvn://" references of the ITs are not poms, so they have to be hashed separately
+      - name: Hash IT dependencies
+        id: deps-hash
+        run: echo "hash=$(.github/scripts/prefetch-it-deps.sh --hash)" >> "$GITHUB_OUTPUT"
+
       - name: Restore Maven cache
         id: restore-maven-cache
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.MAVEN_REPO_LOCAL }}
-          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
+          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml', '.github/scripts/**') }}-${{ steps.deps-hash.outputs.hash }}
           restore-keys: |
             ${{ runner.os }}-maven-${{ matrix.cache_key }}-
             ${{ runner.os }}-maven-
@@ -101,6 +112,17 @@ jobs:
             -Dmaven.repo.local="${MAVEN_REPO_LOCAL}" \
             -Djava.io.tmpdir="${WORK}" \
             -Pgha -Pdocker${{ matrix.extra_profiles }}
+
+      # The ITs resolve "mvn://" dependencies at runtime without the targetplatform BOM or the exclusions
+      # used by the build, so versions differ (e.g. nimbus-jose-jwt 8.2.1 vs 10.5). Resolve them the same
+      # way here so they end up in the cached repository that the ITs mount as /host/.m2.
+      - name: Prefetch IT runtime dependencies
+        id: prefetch
+        if: steps.restore-maven-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
+        # a best-effort optimization: never let it hold up the build
+        timeout-minutes: 10
+        run: .github/scripts/prefetch-it-deps.sh
 
       - name: Export Docker images and Concord artifacts
         run: |
@@ -132,7 +154,8 @@ jobs:
         run: find "${MAVEN_REPO_LOCAL}/com/walmartlabs/concord" -type d -name '*-SNAPSHOT' -prune -exec rm -rf {} +
 
       - name: Save Maven cache
-        if: success() && steps.restore-maven-cache.outputs.cache-hit != 'true'
+        # an incomplete cache would be frozen under the immutable key
+        if: success() && steps.restore-maven-cache.outputs.cache-hit != 'true' && steps.prefetch.outcome == 'success'
         uses: actions/cache/save@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.MAVEN_REPO_LOCAL }}
@@ -192,11 +215,16 @@ jobs:
       - name: Checkout
         uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
+      # the "mvn://" references of the ITs are not poms, so they have to be hashed separately
+      - name: Hash IT dependencies
+        id: deps-hash
+        run: echo "hash=$(.github/scripts/prefetch-it-deps.sh --hash)" >> "$GITHUB_OUTPUT"
+
       - name: Restore Maven cache
         uses: actions/cache/restore@668228422ae6a00e4ad889ee87cd7109ec5666a7 # v5.0.4
         with:
           path: ${{ env.MAVEN_REPO_LOCAL }}
-          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml') }}
+          key: ${{ runner.os }}-maven-${{ matrix.cache_key }}-${{ hashFiles('**/pom.xml', '.github/settings.xml', '.github/scripts/**') }}-${{ steps.deps-hash.outputs.hash }}
           restore-keys: |
             ${{ runner.os }}-maven-${{ matrix.cache_key }}-
             ${{ runner.os }}-maven-
