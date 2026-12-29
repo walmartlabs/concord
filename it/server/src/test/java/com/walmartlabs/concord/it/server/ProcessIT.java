@@ -271,7 +271,11 @@ public class ProcessIT extends AbstractServerIT {
         UsersApi usersApi = new UsersApi(getApiClient());
 
         String userAName = "userA_" + randomString();
-        usersApi.createOrUpdateUser(new CreateUserRequest().username(userAName).type(CreateUserRequest.TypeEnum.LOCAL));
+        // forking is allowed only to the parent's initiator or to an admin; the parent here is started by the admin
+        usersApi.createOrUpdateUser(new CreateUserRequest()
+                .username(userAName)
+                .type(CreateUserRequest.TypeEnum.LOCAL)
+                .roles(Collections.singleton("concordAdmin")));
 
         ApiKeysApi apiKeyResource = new ApiKeysApi(getApiClient());
         CreateApiKeyResponse apiKeyA = apiKeyResource.createUserApiKey(new CreateApiKeyRequest().username(userAName));
