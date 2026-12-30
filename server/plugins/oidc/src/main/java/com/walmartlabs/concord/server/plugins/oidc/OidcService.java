@@ -32,6 +32,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
+import java.util.Map;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Objects.requireNonNull;
@@ -90,7 +91,13 @@ public class OidcService {
                 throw new IOException("No access token in response");
             }
 
-            return getUserInfo(accessToken, discovery.userinfoEndpoint());
+            Map<String, Object> idTokenClaims = Map.of();
+            var idToken = tokenResponse.path("id_token").asText(null);
+            if (idToken != null) {
+                idTokenClaims = IdTokenClaims.parse(objectMapper, idToken, cfg.getClientId(), discovery.issuer());
+            }
+
+            return getUserInfo(accessToken, discovery.userinfoEndpoint(), idTokenClaims);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
@@ -99,10 +106,10 @@ public class OidcService {
 
     public UserProfile validateToken(String accessToken) throws IOException {
         var discovery = getDiscoveryDocument();
-        return getUserInfo(accessToken, discovery.userinfoEndpoint());
+        return getUserInfo(accessToken, discovery.userinfoEndpoint(), Map.of());
     }
 
-    private UserProfile getUserInfo(String accessToken, String userinfoEndpoint) throws IOException {
+    private UserProfile getUserInfo(String accessToken, String userinfoEndpoint, Map<String, Object> idTokenClaims) throws IOException {
         var request = HttpRequest.newBuilder()
                 .uri(URI.create(userinfoEndpoint))
                 .header("Authorization", "Bearer " + accessToken)
@@ -115,7 +122,7 @@ public class OidcService {
                 throw new IOException("UserInfo request failed: " + response.statusCode() + " " + response.body());
             }
 
-            return UserProfileConverter.convert(objectMapper, response.body(), accessToken);
+            return UserProfileConverter.convert(objectMapper, response.body(), idTokenClaims, accessToken);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
@@ -147,6 +154,7 @@ public class OidcService {
 
             var discovery = objectMapper.readTree(response.body());
             return new DiscoveryDocument(
+                    discovery.path("issuer").asText(null),
                     discovery.get("authorization_endpoint").asText(),
                     discovery.get("token_endpoint").asText(),
                     discovery.get("userinfo_endpoint").asText()
@@ -161,6 +169,7 @@ public class OidcService {
     }
 
     private record DiscoveryDocument(
+            String issuer,
             String authorizationEndpoint,
             String tokenEndpoint,
             String userinfoEndpoint
