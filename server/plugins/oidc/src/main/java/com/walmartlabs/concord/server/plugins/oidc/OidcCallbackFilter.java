@@ -74,6 +74,7 @@ public class OidcCallbackFilter implements Filter {
 
         var error = req.getParameter("error");
         if (error != null) {
+            log.warn("OIDC provider returned an error: error={}, error_description={}", error, req.getParameter("error_description"));
             var derivedError = "unknown";
             if ("access_denied".equals(error)) {
                 derivedError = "oidc_access_denied";

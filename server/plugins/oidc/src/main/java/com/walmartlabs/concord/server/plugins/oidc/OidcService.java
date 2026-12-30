@@ -22,6 +22,8 @@ package com.walmartlabs.concord.server.plugins.oidc;
 
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 import javax.inject.Inject;
 import java.io.IOException;
@@ -32,11 +34,14 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpRequest.BodyPublishers;
 import java.net.http.HttpResponse.BodyHandlers;
 import java.time.Duration;
+import java.util.Base64;
 
 import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.Objects.requireNonNull;
 
 public class OidcService {
+
+    private static final Logger log = LoggerFactory.getLogger(OidcService.class);
 
     private final PluginConfiguration cfg;
     private final HttpClient httpClient;
@@ -85,6 +90,13 @@ public class OidcService {
             }
 
             var tokenResponse = objectMapper.readTree(response.body());
+            var tokenFields = new java.util.ArrayList<String>();
+            tokenResponse.fieldNames().forEachRemaining(tokenFields::add);
+            log.info("OIDC token response fields: {}, scope={}", tokenFields, tokenResponse.path("scope").asText(null));
+            var idToken = tokenResponse.path("id_token").asText(null);
+            if (idToken != null) {
+                log.info("OIDC id_token claims: {}", decodeJwtPayload(idToken));
+            }
             var accessToken = tokenResponse.get("access_token").asText();
             if (accessToken == null) {
                 throw new IOException("No access token in response");
@@ -115,7 +127,10 @@ public class OidcService {
                 throw new IOException("UserInfo request failed: " + response.statusCode() + " " + response.body());
             }
 
-            return UserProfileConverter.convert(objectMapper, response.body(), accessToken);
+            log.info("OIDC userinfo response: {}", response.body());
+            var profile = UserProfileConverter.convert(objectMapper, response.body(), accessToken);
+            log.info("OIDC user profile: id={}, email={}, displayName={}, attributes={}", profile.id(), profile.email(), profile.displayName(), profile.attributes());
+            return profile;
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IOException("Request interrupted", e);
@@ -154,6 +169,14 @@ public class OidcService {
         } catch (IOException | InterruptedException e) {
             throw new RuntimeException("Failed to fetch OIDC discovery document", e);
         }
+    }
+
+    private static String decodeJwtPayload(String jwt) {
+        var parts = jwt.split("\\.");
+        if (parts.length < 2) {
+            return "<not a JWT>";
+        }
+        return new String(Base64.getUrlDecoder().decode(parts[1]), UTF_8);
     }
 
     private static String urlEncode(String value) {
